@@ -1,0 +1,2 @@
+- `[ ]` Create Analog VUMeter composable and integrate into EqualizerScreen.kt
+- `[ ]` Verify build with `./gradlew :app:assembleDebug`

@@ -1,0 +1,3 @@
+- `[ ]` Update C++ DSP engine to set Band 1 as Low Shelf and Band 5 as High Shelf
+- `[ ]` Update EqualizerScreen.kt with Indonesian UI labels and tooltips for filter types (Low Shelf / Peaking / High Shelf)
+- `[ ]` Verify build with `./gradlew :app:assembleDebug`

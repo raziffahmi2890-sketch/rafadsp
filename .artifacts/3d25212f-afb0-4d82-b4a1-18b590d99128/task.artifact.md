@@ -1,0 +1,7 @@
+- `[x]` Investigate codebase and native DSP integration
+- `[x]` Create implementation plan
+- `[x]` Implement Equalizer screen with 10 ISO band sliders, spectrum visualizer, and Horeg presets
+- `[x]` Implement Limiter screen with threshold, release, ceiling, and live gain reduction meter
+- `[x]` Implement Credits & Licensing dialog and top app bar menu
+- `[x]` Wire all UI controls to AudioEngineManager in MainActivity.kt
+- `[x]` Build and verify release/debug APK successfully

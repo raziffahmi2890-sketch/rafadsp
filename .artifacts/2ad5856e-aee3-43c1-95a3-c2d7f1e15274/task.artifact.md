@@ -1,0 +1,5 @@
+- `[ ]` Add previews to EqualizerScreen
+- `[ ]` Add previews to LimiterScreen
+- `[ ]` Add previews to CreditsDialog
+- `[ ]` Add previews to MainActivity
+- `[ ]` Verify successful build with `./gradlew :app:assembleDebug`
