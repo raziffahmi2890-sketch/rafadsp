@@ -14,8 +14,9 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
             try {
                 System.loadLibrary("rafaeq_dsp")
                 isLibraryLoaded = true
-            } catch (e: UnsatisfiedLinkError) {
-                Log.w(TAG, "Failed to load native library rafaeq_dsp (likely in Compose Preview / Inspection mode): ${e.message}")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to load native library rafaeq_dsp: ${t.message}")
+                isLibraryLoaded = false
             }
         }
     }
@@ -23,8 +24,8 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
     private val nativeEngine: DspEngineNative? = if (isLibraryLoaded && !isInspectionMode) {
         try {
             DspEngineNative()
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to instantiate DspEngineNative: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to instantiate DspEngineNative: ${t.message}")
             null
         }
     } else {
@@ -49,14 +50,19 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
     private val _currentPreset = MutableStateFlow("Flat")
     val currentPreset: StateFlow<String> = _currentPreset.asStateFlow()
 
-    val availablePresets: Array<String> = nativeEngine?.getAvailablePresets() ?: arrayOf("Flat", "Bass Boost", "Electronic / Horeg", "Rock / Pop", "Vocal / Acoustic", "Classical")
+    val availablePresets: Array<String> = try {
+        nativeEngine?.getAvailablePresets() ?: arrayOf("Flat", "Bass Boost", "Electronic / Horeg", "Rock / Pop", "Vocal / Acoustic", "Classical")
+    } catch (t: Throwable) {
+        Log.w(TAG, "Error fetching presets: ${t.message}")
+        arrayOf("Flat", "Bass Boost", "Electronic / Horeg", "Rock / Pop", "Vocal / Acoustic", "Classical")
+    }
 
     init {
         try {
             nativeEngine?.setSampleRate(44100f)
             nativeEngine?.setNumBands(10)
-        } catch (e: Exception) {
-            Log.w(TAG, "Error initializing native engine parameters: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error initializing native engine parameters: ${t.message}")
         }
     }
 
@@ -64,16 +70,16 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
         _preampDb.value = gainDb
         try {
             nativeEngine?.setPreamp(gainDb)
-        } catch (e: Exception) {
-            Log.w(TAG, "Error setting preamp: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error setting preamp: ${t.message}")
         }
     }
 
     fun setBand(index: Int, type: Int, freq: Float, q: Float, gainDb: Float, enabled: Boolean) {
         try {
             nativeEngine?.setBandParameters(index, type, freq, q, gainDb, enabled)
-        } catch (e: Exception) {
-            Log.w(TAG, "Error setting band: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error setting band: ${t.message}")
         }
     }
 
@@ -81,8 +87,8 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
         _limiterEnabled.value = enabled
         try {
             nativeEngine?.setLimiterEnabled(enabled)
-        } catch (e: Exception) {
-            Log.w(TAG, "Error setting limiter enabled: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error setting limiter enabled: ${t.message}")
         }
     }
 
@@ -90,8 +96,8 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
         _limiterThresholdDb.value = thresholdDb
         try {
             nativeEngine?.setLimiterThreshold(thresholdDb)
-        } catch (e: Exception) {
-            Log.w(TAG, "Error setting limiter threshold: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error setting limiter threshold: ${t.message}")
         }
     }
 
@@ -99,8 +105,8 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
         _limiterReleaseMs.value = releaseMs
         try {
             nativeEngine?.setLimiterRelease(releaseMs)
-        } catch (e: Exception) {
-            Log.w(TAG, "Error setting limiter release: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error setting limiter release: ${t.message}")
         }
     }
 
@@ -109,16 +115,16 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
         try {
             nativeEngine?.loadPreset(presetName)
             _gainReductionDb.value = nativeEngine?.getLimiterGainReductionDb() ?: 0f
-        } catch (e: Exception) {
-            Log.w(TAG, "Error loading preset: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error loading preset: ${t.message}")
         }
     }
 
     fun updateMeter() {
         try {
             _gainReductionDb.value = nativeEngine?.getLimiterGainReductionDb() ?: 0f
-        } catch (e: Exception) {
-            Log.w(TAG, "Error updating meter: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error updating meter: ${t.message}")
         }
     }
 
@@ -126,16 +132,16 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
         try {
             nativeEngine?.processBuffer(left, right, left.size)
             updateMeter()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error processing test buffer: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error processing test buffer: ${t.message}")
         }
     }
 
     fun release() {
         try {
             nativeEngine?.release()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error releasing native engine: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error releasing native engine: ${t.message}")
         }
     }
 }
