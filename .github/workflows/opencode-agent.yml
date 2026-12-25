@@ -1,3 +1,5 @@
+name: OpenCode AI Agent
+
 on:
   workflow_dispatch:
     inputs:
@@ -35,6 +37,19 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Setup JDK 17 & Gradle Cache
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Beri Izin Eksekusi Gradlew
+        run: chmod +x ./gradlew
 
       - name: Jalankan OpenCode Agent
         uses: anomalyco/opencode/github@latest
