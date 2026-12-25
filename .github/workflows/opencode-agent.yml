@@ -4,3 +4,51 @@
     GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   with:
     model: opencode/deepseek-v4.1-flash-free
+name: OpenCode AI Agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: 'Instruksi tugas untuk OpenCode Agent'
+        required: true
+        type: string
+      model:
+        description: 'Pilih model AI gratis'
+        required: true
+        default: 'opencode/deepseek-v4.1-flash-free'
+        type: choice
+        options:
+          - opencode/deepseek-v4.1-flash-free
+          - opencode/nemotron-3-ultra-free
+  issue_comment:
+    types: [created]
+
+permissions:
+  id-token: write
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  opencode:
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.comment.body, '/opencode') ||
+      contains(github.event.comment.body, '/oc')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Jalankan OpenCode Agent
+        uses: anomalyco/opencode/github@latest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          model: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free' }}
+          use_github_token: true
+          prompt: ${{ github.event.inputs.prompt }}
