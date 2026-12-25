@@ -35,6 +35,11 @@ android {
 	
 	buildTypes {
 		release {
+			isMinifyEnabled = true
+			proguardFiles(
+				getDefaultProguardFile("proguard-android-optimize.txt"),
+				"proguard-rules.pro"
+			)
 			optimization {
 				enable = true
 				packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")

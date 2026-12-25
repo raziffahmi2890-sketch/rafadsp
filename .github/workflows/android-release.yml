@@ -1,0 +1,71 @@
+name: Build, Sign & Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*' # Trigger otomatis ketika push tag versi, contoh: v1.0.0
+  workflow_dispatch: # Memungkinkan untuk dijalankan secara manual dari tab Actions di GitHub
+    inputs:
+      tag_name:
+        description: 'Nama Tag Rilis (contoh: v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+jobs:
+  build-and-release:
+    name: Build, Sign & Create Release
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write # Diperlukan untuk membuat Release dan mengunggah APK di GitHub
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'zulu'
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant Execute Permission for Gradlew
+        run: chmod +x gradlew
+
+      - name: Build Release APK
+        run: ./gradlew assembleRelease --stacktrace
+
+      - name: Sign APK
+        id: sign_app
+        uses: rtestif/android-sign-action@v1.4
+        with:
+          releaseDirectory: app/build/outputs/apk/release
+          signingKeyBase64: ${{ secrets.KEYSTORE_BASE64 }}
+          alias: ${{ secrets.KEY_ALIAS }}
+          keyStorePassword: ${{ secrets.KEYSTORE_PASSWORD }}
+          keyPassword: ${{ secrets.KEY_PASSWORD }}
+
+      - name: Rename Signed APK
+        run: |
+          mv ${{ steps.sign_app.outputs.signedFile }} app-release-signed.apk
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
+          name: Release ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
+          body: |
+            ## Rilis Android APK Baru 🚀
+            
+            - **Versi:** ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag_name }}
+            - **Commit Hash:** ${{ github.sha }}
+            
+            Silakan unduh file APK yang telah ditandatangani (`app-release-signed.apk`) pada aset di bawah.
+          files: app-release-signed.apk
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

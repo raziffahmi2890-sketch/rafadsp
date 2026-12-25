@@ -1,6 +1,7 @@
 package com.rafaaudio.rafadsp
 
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -31,7 +32,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val isInspection = false
-        audioEngineManager = AudioEngineManager(isInspectionMode = isInspection)
+        try {
+            audioEngineManager = AudioEngineManager(isInspectionMode = isInspection)
+        } catch (t: Throwable) {
+            Log.e("MainActivity", "Failed to initialize AudioEngineManager: ${t.message}", t)
+            audioEngineManager = AudioEngineManager(isInspectionMode = true)
+        }
         enableEdgeToEdge()
 
         setContent {
@@ -189,7 +195,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        audioEngineManager.release()
+        try {
+            audioEngineManager.release()
+        } catch (t: Throwable) {
+            Log.w("MainActivity", "Error releasing audioEngineManager: ${t.message}")
+        }
     }
 }
 
