@@ -1,0 +1,6 @@
+- name: Jalankan OpenCode Agent
+  uses: anomalyco/opencode/github@latest
+  env:
+    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  with:
+    model: opencode/deepseek-v4.1-flash-free
