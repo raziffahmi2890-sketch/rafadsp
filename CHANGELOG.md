@@ -4,6 +4,10 @@ Semua perubahan penting pada proyek **RQpro / Rafa DSP** dicatat di file ini.
 
 ## [v1.0-build.26] - 2026-12-26
 
+### Perbaikan
+- Menyusun ulang pemilih band EQ menjadi 5 tombol sejajar dengan lebar sama (Low Shelf, Low Mid, Mid, High Mid, High Shelf) dengan label dua baris agar seluruh band muat di layar tanpa scroll horizontal.
+- Memperkuat persistensi layanan latar depan Global DSP: `android:stopWithTask="false"`, penegasan ulang foreground notification di `onTaskRemoved`, `START_STICKY`, serta notifikasi ongoing tanpa suara/getar dengan prioritas tampil segera (`FOREGROUND_SERVICE_IMMEDIATE`).
+
 ### Dokumentasi
 - Membuat ulang `README.md` secara otomatis berisi deskripsi proyek, fitur utama, arsitektur, izin Android, teknologi, panduan build, dan cara penggunaan.
 - Menambahkan `CHANGELOG.md` untuk mencatat riwayat pembaruan.

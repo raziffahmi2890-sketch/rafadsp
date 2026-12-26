@@ -81,6 +81,22 @@ class GlobalAudioService : Service() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Paksa layanan tetap aktif di latar belakang meski aplikasi dihapus dari recents.
+        Log.i(TAG, "Task dihapus; mempertahankan Global DSP di latar belakang")
+        try {
+            if (!startForegroundCompat()) {
+                Log.w(TAG, "Gagal menegaskan ulang foreground notification")
+            }
+            if (!GlobalAudioEffectManager.isRunning.value) {
+                GlobalAudioEffectManager.start()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error onTaskRemoved: ${t.message}")
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     @Suppress("DEPRECATION")
     private fun startForegroundCompat(): Boolean {
         return try {
@@ -127,6 +143,9 @@ class GlobalAudioService : Service() {
                 ).apply {
                     description = "Menampilkan notifikasi saat pemrosesan audio global aktif"
                     setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                 }
                 manager.createNotificationChannel(channel)
             } catch (t: Throwable) {
@@ -142,12 +161,20 @@ class GlobalAudioService : Service() {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
-        return builder
+        builder
             .setContentTitle("RQpro Global DSP Aktif")
             .setContentText("Memproses audio global sistem secara in-place (Tanpa Doubling)")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setOngoing(true)
-            .build()
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .setCategory(Notification.CATEGORY_SERVICE)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        }
+        return builder.build()
     }
 
     override fun onDestroy() {
