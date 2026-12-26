@@ -17,7 +17,6 @@ import org.intellij.lang.annotations.Language
 fun AudioSpectrumVisualizer(
     modifier: Modifier = Modifier
 ) {
-    // AGSL Shader sederhana untuk efek gelombang neon
     @Language("AGSL")
     val shaderCode = """
         uniform float2 resolution;
@@ -26,12 +25,9 @@ fun AudioSpectrumVisualizer(
         half4 main(float2 fragCoord) {
             float2 uv = fragCoord / resolution.xy;
             float3 col = float3(0.0);
-            
-            // Efek gelombang dasar
             float wave = sin(uv.x * 10.0 + time) * 0.1;
             float line = smoothstep(0.02, 0.0, abs(uv.y - 0.5 - wave));
-            
-            col = float3(0.0, 0.9, 1.0) * line; // Warna Neon Cyan
+            col = float3(0.0, 0.9, 1.0) * line;
             return half4(col, 1.0);
         }
     """.trimIndent()
