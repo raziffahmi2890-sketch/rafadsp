@@ -6,6 +6,7 @@ import android.media.audiofx.Equalizer
 import android.media.audiofx.Virtualizer
 import android.media.audiofx.Visualizer
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -98,6 +99,12 @@ object GlobalAudioEffectManager {
     private val _rightLevelDb = MutableStateFlow(-96f)
     val rightLevelDb: StateFlow<Float> = _rightLevelDb.asStateFlow()
 
+    private val _leftPeakHoldDb = MutableStateFlow(-96f)
+    val leftPeakHoldDb: StateFlow<Float> = _leftPeakHoldDb.asStateFlow()
+
+    private val _rightPeakHoldDb = MutableStateFlow(-96f)
+    val rightPeakHoldDb: StateFlow<Float> = _rightPeakHoldDb.asStateFlow()
+
     private val _lufsLevel = MutableStateFlow(-96f)
     val lufsLevel: StateFlow<Float> = _lufsLevel.asStateFlow()
 
@@ -123,6 +130,8 @@ object GlobalAudioEffectManager {
     private var meterJob: Job? = null
     @Volatile
     private var meterGeneration = 0L
+    // True saat UI OUTPUT UTAMA meminta meter real-time tetap hidup meski DSP global nonaktif.
+    private var realtimeMeteringRequested = false
 
     // Semua operasi Visualizer dijalankan berurutan pada satu thread khusus agar
     // tidak ada akses/release bersamaan dari thread berbeda (penyebab native crash).
@@ -225,12 +234,32 @@ object GlobalAudioEffectManager {
     fun stop() {
         synchronized(lock) {
             try {
-                stopMeteringLocked()
+                if (!realtimeMeteringRequested) {
+                    stopMeteringLocked()
+                }
                 releaseAllExistingEffectsLocked()
                 _isRunning.value = false
                 Log.i(TAG, "Global Audio Effect dihentikan sepenuhnya.")
             } catch (t: Throwable) {
                 Log.w(TAG, "Error saat menghentikan Global Audio Effect: ${t.message}")
+            }
+        }
+    }
+
+    /**
+     * Mengaktifkan/menonaktifkan meter real-time (Visualizer Session 0) dari UI.
+     * Meter tetap berjalan selama DSP global aktif, dan dapat berjalan mandiri
+     * saat layar OUTPUT UTAMA terbuka meskipun Global DSP Out sedang dimatikan.
+     */
+    fun setRealtimeMeteringEnabled(enabled: Boolean) {
+        synchronized(lock) {
+            realtimeMeteringRequested = enabled
+            if (enabled) {
+                if (meterJob?.isActive != true) {
+                    startMeteringLocked()
+                }
+            } else if (!_isRunning.value) {
+                stopMeteringLocked()
             }
         }
     }
@@ -537,6 +566,9 @@ object GlobalAudioEffectManager {
                 var smoothedLevel = -96f
                 var smoothedLufs = -96f
                 var smoothedGr = 0f
+                var peakHoldDb = -96f
+                var peakHoldUntilMs = 0L
+                val frameDelayMs = 33L
 
                 while (isActive && meterGeneration == generation) {
                     val status = vis.getMeasurementPeakRms(measurement)
@@ -545,9 +577,23 @@ object GlobalAudioEffectManager {
                         val peakDb = (measurement.mPeak / 100f).coerceIn(-96f, 6f)
                         val rmsDb = (measurement.mRms / 100f).coerceIn(-96f, 6f)
 
-                        smoothedLevel = 0.35f * rmsDb + 0.65f * smoothedLevel
+                        // Ballistik VU: attack cepat, release halus agar LED mixer responsif.
+                        smoothedLevel = if (rmsDb > smoothedLevel) {
+                            smoothedLevel + (rmsDb - smoothedLevel) * 0.55f
+                        } else {
+                            smoothedLevel + (rmsDb - smoothedLevel) * 0.18f
+                        }
                         // Estimasi loudness dari RMS terukur (bukan hasil random).
                         smoothedLufs = 0.15f * rmsDb + 0.85f * smoothedLufs
+
+                        // Peak hold nyata dari mPeak Visualizer untuk penanda puncak LED mixer.
+                        val nowMs = SystemClock.elapsedRealtime()
+                        if (peakDb >= peakHoldDb) {
+                            peakHoldDb = peakDb
+                            peakHoldUntilMs = nowMs + 800L
+                        } else if (nowMs >= peakHoldUntilMs) {
+                            peakHoldDb = (peakHoldDb - 0.5f).coerceAtLeast(-96f)
+                        }
 
                         val threshold = effectiveLimiterThresholdDb()
                         val targetGr = if (_limiterEnabled.value) {
@@ -560,11 +606,13 @@ object GlobalAudioEffectManager {
                         if (meterGeneration == generation) {
                             _leftLevelDb.value = smoothedLevel
                             _rightLevelDb.value = smoothedLevel
+                            _leftPeakHoldDb.value = peakHoldDb
+                            _rightPeakHoldDb.value = peakHoldDb
                             _lufsLevel.value = smoothedLufs
                             _gainReductionDb.value = smoothedGr
                         }
                     }
-                    delay(80)
+                    delay(frameDelayMs)
                 }
             } catch (c: CancellationException) {
                 throw c
@@ -579,6 +627,8 @@ object GlobalAudioEffectManager {
                     _meterAvailable.value = false
                     _leftLevelDb.value = -96f
                     _rightLevelDb.value = -96f
+                    _leftPeakHoldDb.value = -96f
+                    _rightPeakHoldDb.value = -96f
                     _lufsLevel.value = -96f
                     _gainReductionDb.value = 0f
                     _spectrumBars.value = emptyList()
@@ -640,6 +690,8 @@ object GlobalAudioEffectManager {
         _meterAvailable.value = false
         _leftLevelDb.value = -96f
         _rightLevelDb.value = -96f
+        _leftPeakHoldDb.value = -96f
+        _rightPeakHoldDb.value = -96f
         _lufsLevel.value = -96f
         _gainReductionDb.value = 0f
         _spectrumBars.value = emptyList()

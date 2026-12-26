@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -23,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -41,7 +43,13 @@ import androidx.compose.ui.unit.sp
 import com.rafaaudio.rafadsp.audio.AudioEngineManager
 import com.rafaaudio.rafadsp.audio.GlobalAudioEffectManager
 import com.rafaaudio.rafadsp.audio.GlobalAudioService
+import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.ceil
+
+private const val VU_MIN_DB = -60f
+private const val VU_MAX_DB = 0f
+private const val VU_LED_COUNT = 24
 
 private fun Float.safeRange(min: Float, max: Float, fallback: Float = 0f): Float =
     if (isFinite()) coerceIn(min, max) else fallback
@@ -160,6 +168,123 @@ private fun CompactToggleRow(
 }
 
 @Composable
+private fun MixerLedVuChannel(
+    channelLabel: String,
+    levelDb: Float,
+    peakHoldDb: Float,
+    active: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val clampedLevel = if (active) levelDb.safeRange(VU_MIN_DB, VU_MAX_DB, VU_MIN_DB) else VU_MIN_DB
+    val clampedPeak = if (active) peakHoldDb.safeRange(VU_MIN_DB, VU_MAX_DB, VU_MIN_DB) else VU_MIN_DB
+    val levelFraction = ((clampedLevel - VU_MIN_DB) / (VU_MAX_DB - VU_MIN_DB)).safeFraction()
+    val peakFraction = ((clampedPeak - VU_MIN_DB) / (VU_MAX_DB - VU_MIN_DB)).safeFraction()
+    val litCount = if (active && levelFraction > 0.001f) {
+        ceil(levelFraction * VU_LED_COUNT).toInt().coerceIn(1, VU_LED_COUNT)
+    } else {
+        0
+    }
+    val peakIndex = if (active && peakFraction > 0.001f) {
+        (ceil(peakFraction * VU_LED_COUNT).toInt() - 1).coerceIn(0, VU_LED_COUNT - 1)
+    } else {
+        -1
+    }
+
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(width = 18.dp, height = 14.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(Color(0xFF1E2330)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = channelLabel,
+                color = if (active) Color(0xFFE5E7EB) else Color(0xFF667085),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Canvas(
+            modifier = Modifier
+                .weight(1f)
+                .height(14.dp)
+        ) {
+            if (size.width <= 0f || size.height <= 0f) return@Canvas
+            val gap = 1.5.dp.toPx()
+            val segWidth = ((size.width - gap * (VU_LED_COUNT - 1)) / VU_LED_COUNT)
+                .coerceAtLeast(1f)
+            val corner = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+            for (i in 0 until VU_LED_COUNT) {
+                val segmentFraction = (i + 0.5f) / VU_LED_COUNT
+                val segmentDb = VU_MIN_DB + segmentFraction * (VU_MAX_DB - VU_MIN_DB)
+                val zoneColor = when {
+                    segmentDb >= -3f -> Color(0xFFFF1744)
+                    segmentDb >= -12f -> Color(0xFFFFC400)
+                    else -> Color(0xFF00E676)
+                }
+                val isLit = i < litCount
+                val isPeak = i == peakIndex
+                val color = when {
+                    isPeak -> Color(0xFFFFFFFF)
+                    isLit -> zoneColor
+                    else -> zoneColor.copy(alpha = 0.14f)
+                }
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(i * (segWidth + gap), 0f),
+                    size = Size(segWidth, size.height),
+                    cornerRadius = corner
+                )
+            }
+        }
+        Text(
+            text = if (active && clampedLevel > VU_MIN_DB + 0.5f) {
+                "%.1f dB".format(clampedLevel)
+            } else {
+                "-- dB"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = if (active) Color(0xFFE5E7EB) else Color(0xFF667085),
+            fontSize = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.End,
+            modifier = Modifier.width(54.dp),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun MixerVuScaleRow(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Spacer(modifier = Modifier.width(18.dp))
+        Row(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            listOf("-60", "-30", "-12", "-3", "0").forEach { label ->
+                Text(
+                    text = label,
+                    color = Color(0xFF667085),
+                    fontSize = 8.sp,
+                    maxLines = 1
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(54.dp))
+    }
+}
+
+@Composable
 fun EqualizerScreen(
     audioEngine: AudioEngineManager,
     modifier: Modifier = Modifier
@@ -173,6 +298,8 @@ fun EqualizerScreen(
 
     val leftVuLevel by audioEngine.leftLevelDb.collectAsState()
     val rightVuLevel by audioEngine.rightLevelDb.collectAsState()
+    val leftPeakHoldDb by audioEngine.leftPeakHoldDb.collectAsState()
+    val rightPeakHoldDb by audioEngine.rightPeakHoldDb.collectAsState()
     val lufsLevel by audioEngine.lufsLevel.collectAsState()
     val meterAvailable by audioEngine.meterAvailable.collectAsState()
     val spectrumBars by audioEngine.spectrumBars.collectAsState()
@@ -250,6 +377,24 @@ fun EqualizerScreen(
                     )
                 }
             }
+        }
+    }
+
+    // Meter real-time (Visualizer Session 0) aktif selama layar OUTPUT UTAMA terlihat,
+    // termasuk saat Global DSP Out nonaktif; saat DSP aktif meter tetap berjalan.
+    DisposableEffect(isInspection) {
+        if (!isInspection) audioEngine.setRealtimeMetering(true)
+        onDispose {
+            if (!isInspection) audioEngine.setRealtimeMetering(false)
+        }
+    }
+    LaunchedEffect(isInspection) {
+        if (isInspection) return@LaunchedEffect
+        // Coba ulang singkat bila Visualizer gagal karena izin RECORD_AUDIO belum diberikan.
+        repeat(20) {
+            if (audioEngine.meterAvailable.value) return@LaunchedEffect
+            delay(500)
+            audioEngine.setRealtimeMetering(true)
         }
     }
 
@@ -351,65 +496,103 @@ fun EqualizerScreen(
                     )
                 }
 
-                Row(
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFF0E1117),
+                    border = BorderStroke(1.dp, Color(0xFF1E2330))
                 ) {
                     Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(text = "VU KIRI / KANAN", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 9.sp)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(Color(0xFF1E2330))
-                        ) {
-                            val frac = ((leftVuLevel + 20f) / 23f).safeFraction()
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(frac)
-                                    .background(Brush.horizontalGradient(listOf(Color(0xFF00E5FF), Color(0xFF00E676), Color(0xFFFF5722))))
+                            Text(
+                                text = "VU KIRI / KANAN",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF8A94A6),
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (meterAvailable) Color(0xFF00E676)
+                                            else Color(0xFF4B5565)
+                                        )
+                                )
+                                Text(
+                                    text = if (meterAvailable) "LED REAL-TIME" else "STANDBY",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (meterAvailable) Color(0xFF00E676)
+                                    else Color(0xFF8A94A6),
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                                .background(Color(0xFF1E2330))
-                        ) {
-                            val frac = ((rightVuLevel + 20f) / 23f).safeFraction()
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(frac)
-                                    .background(Brush.horizontalGradient(listOf(Color(0xFF00E5FF), Color(0xFF00E676), Color(0xFFFF5722))))
-                            )
-                        }
-                    }
-
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(text = "PREAMP: ${"%.1f".format(safePreampDb)}dB", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 9.sp)
-                        Slider(
-                            value = safePreampDb,
-                            onValueChange = { audioEngine.setPreamp(it) },
-                            valueRange = -12f..12f,
-                            modifier = Modifier
-                                .width(110.dp)
-                                .height(20.dp),
-                            colors = SliderDefaults.colors(thumbColor = Color(0xFF00E5FF), activeTrackColor = Color(0xFF00E5FF))
+                        MixerLedVuChannel(
+                            channelLabel = "L",
+                            levelDb = leftVuLevel,
+                            peakHoldDb = leftPeakHoldDb,
+                            active = meterAvailable
                         )
+                        MixerLedVuChannel(
+                            channelLabel = "R",
+                            levelDb = rightVuLevel,
+                            peakHoldDb = rightPeakHoldDb,
+                            active = meterAvailable
+                        )
+                        MixerVuScaleRow()
                     }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "PREAMP",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF8A94A6),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Slider(
+                        value = safePreampDb,
+                        onValueChange = { audioEngine.setPreamp(it) },
+                        valueRange = -12f..12f,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(20.dp),
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color(0xFF00E5FF),
+                            activeTrackColor = Color(0xFF00E5FF)
+                        )
+                    )
+                    Text(
+                        text = "${"%.1f".format(safePreampDb)} dB",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFE5E7EB),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.width(54.dp),
+                        maxLines = 1
+                    )
                 }
             }
         }
@@ -516,7 +699,7 @@ fun EqualizerScreen(
                                 size = Size(barW, 2.dp.toPx())
                             )
                         }
-                    } else if (isGlobalRunning) {
+                    } else if (meterAvailable) {
                         // Visualizer belum mengirim data FFT (mis. izin belum tersedia).
                         drawLine(
                             color = Color(0xFF1E2330),
@@ -581,7 +764,7 @@ fun EqualizerScreen(
                             .size(6.dp)
                             .clip(CircleShape)
                             .background(
-                                if (meterAvailable && isGlobalRunning) Color(0xFF00E676)
+                                if (meterAvailable) Color(0xFF00E676)
                                 else Color(0xFF8A94A6)
                             )
                     )
