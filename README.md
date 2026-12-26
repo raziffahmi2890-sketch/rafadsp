@@ -194,6 +194,7 @@ Hasil build debug tersedia di `app/build/outputs/apk/debug/`. APK rilis yang sud
 <!-- OPENCODE-LATEST-UPDATE-START -->
 ## Ringkasan Pembaruan Terbaru
 
+- **Konfigurasi OpenCode:** `opencode.json` kini mengizinkan perintah `git pull`, `git fetch`, `git add`, dan `git commit` secara otomatis dari PC tanpa konfirmasi manual.
 - **Basis Rilis:** `v1.0-build.26`
 - **Perbaikan terbaru:** Pemilih 5 band EQ (Low Shelf, Low Mid, Mid, High Mid, High Shelf) kini tersusun sejajar penuh dan muat di layar tanpa scroll horizontal; layanan Global DSP dipaksa tetap aktif di latar belakang (`stopWithTask="false"`, `onTaskRemoved` menegaskan ulang foreground notification, `START_STICKY`, notifikasi ongoing `FOREGROUND_SERVICE_IMMEDIATE`) meski aplikasi dihapus dari recents.
 - **Dokumentasi:** `README.md` dibuat ulang secara otomatis dengan dokumentasi lengkap fitur, arsitektur, izin, panduan build, dan cara penggunaan; `CHANGELOG.md` ditambahkan untuk mencatat riwayat perubahan.

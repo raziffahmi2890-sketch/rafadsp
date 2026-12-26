@@ -2,6 +2,12 @@
 
 Semua perubahan penting pada proyek **RQpro / Rafa DSP** dicatat di file ini.
 
+## [Unreleased] - 2026-12-26
+
+### Perubahan
+- Menambahkan izin otomatis (`allow`) di `opencode.json` untuk perintah `git pull`, `git fetch`, `git add`, dan `git commit` dari PC tanpa konfirmasi manual.
+- Mempertahankan larangan perintah pembuatan PR/komentar GitHub agar alur publikasi tetap ditangani workflow.
+
 ## [v1.0-build.26] - 2026-12-26
 
 ### Perbaikan
