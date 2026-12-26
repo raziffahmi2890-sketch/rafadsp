@@ -27,6 +27,12 @@ import androidx.compose.ui.unit.sp
 import com.rafaaudio.rafadsp.audio.AudioEngineManager
 import kotlin.math.abs
 
+private fun Float.safeRange(min: Float, max: Float, fallback: Float = 0f): Float =
+    if (isFinite()) coerceIn(min, max) else fallback
+
+private fun Float.safeFraction(): Float =
+    if (isFinite()) coerceIn(0f, 1f) else 0f
+
 data class ParametricBandState(
     val id: Int,
     val name: String,
@@ -52,6 +58,7 @@ fun EqualizerScreen(
     val rightVuLevel by audioEngine.rightLevelDb.collectAsState()
     val lufsLevel by audioEngine.lufsLevel.collectAsState()
     val meterAvailable by audioEngine.meterAvailable.collectAsState()
+    val safePreampDb = preampDb.safeRange(-12f, 12f)
 
     val bands = remember {
         listOf(
@@ -114,7 +121,7 @@ fun EqualizerScreen(
                             .clip(RoundedCornerShape(2.dp))
                             .background(Color(0xFF1E2330))
                     ) {
-                        val frac = ((leftVuLevel + 20f) / 23f).coerceIn(0f, 1f)
+                        val frac = ((leftVuLevel + 20f) / 23f).safeFraction()
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
@@ -129,7 +136,7 @@ fun EqualizerScreen(
                             .clip(RoundedCornerShape(2.dp))
                             .background(Color(0xFF1E2330))
                     ) {
-                        val frac = ((rightVuLevel + 20f) / 23f).coerceIn(0f, 1f)
+                        val frac = ((rightVuLevel + 20f) / 23f).safeFraction()
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
@@ -140,9 +147,9 @@ fun EqualizerScreen(
                 }
 
                 Column(horizontalAlignment = Alignment.End) {
-                    Text(text = "PREAMP: ${"%.1f".format(preampDb)}dB", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 10.sp)
+                    Text(text = "PREAMP: ${"%.1f".format(safePreampDb)}dB", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 10.sp)
                     Slider(
-                        value = preampDb,
+                        value = safePreampDb,
                         onValueChange = { audioEngine.setPreamp(it) },
                         valueRange = -12f..12f,
                         modifier = Modifier.width(85.dp).height(20.dp),
@@ -199,6 +206,7 @@ fun EqualizerScreen(
                 ) {
                     val w = size.width
                     val h = size.height
+                    if (w <= 0f || h <= 20f) return@Canvas
 
                     for (i in 1..4) {
                         val y = h * i / 5f
@@ -315,7 +323,8 @@ fun EqualizerScreen(
                 ) {
                     Text(text = "Frekuensi: ${freqs.getOrElse(selectedBandIndex) { activeBand.defaultFreq }.toInt()}Hz", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
                     Slider(
-                        value = freqs.getOrElse(selectedBandIndex) { activeBand.defaultFreq },
+                        value = freqs.getOrElse(selectedBandIndex) { activeBand.defaultFreq }
+                            .safeRange(20f, 20000f, activeBand.defaultFreq),
                         onValueChange = { newVal ->
                             audioEngine.setBandFreq(selectedBandIndex, newVal)
                         },
@@ -333,7 +342,7 @@ fun EqualizerScreen(
                 ) {
                     Text(text = "Gain: ${"%.1f".format(gains.getOrElse(selectedBandIndex) { 0f })}dB", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
                     Slider(
-                        value = gains.getOrElse(selectedBandIndex) { 0f },
+                        value = gains.getOrElse(selectedBandIndex) { 0f }.safeRange(-15f, 15f),
                         onValueChange = { newVal ->
                             audioEngine.setBandGain(selectedBandIndex, newVal)
                         },
@@ -351,7 +360,8 @@ fun EqualizerScreen(
                 ) {
                     Text(text = "Faktor Q: ${"%.2f".format(qFactors.getOrElse(selectedBandIndex) { activeBand.defaultQ })}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
                     Slider(
-                        value = qFactors.getOrElse(selectedBandIndex) { activeBand.defaultQ },
+                        value = qFactors.getOrElse(selectedBandIndex) { activeBand.defaultQ }
+                            .safeRange(0.5f, 10.0f, activeBand.defaultQ),
                         onValueChange = { newVal ->
                             audioEngine.setBandQ(selectedBandIndex, newVal)
                         },

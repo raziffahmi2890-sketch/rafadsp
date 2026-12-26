@@ -20,6 +20,10 @@ class DspEngineNative {
         fun isNativeSupported(): Boolean = isLibraryLoaded
     }
 
+    // Semua pemanggilan JNI diserialisasi agar release() tidak pernah berjalan
+    // bersamaan dengan pemrosesan/setter di thread lain (mencegah use-after-free).
+    private val nativeLock = Any()
+
     private var nativeHandle: Long = if (isLibraryLoaded) {
         try {
             nativeCreateEngine()
@@ -31,172 +35,112 @@ class DspEngineNative {
         0L
     }
 
-    fun setSampleRate(sampleRate: Float) {
-        if (nativeHandle == 0L) return
-        try {
-            nativeSetSampleRate(nativeHandle, sampleRate)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in setSampleRate: ${t.message}")
+    private fun <T> withHandle(fallback: T, action: (Long) -> T): T {
+        synchronized(nativeLock) {
+            val handle = nativeHandle
+            if (handle == 0L) return fallback
+            return try {
+                action(handle)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Native DSP call failed: ${t.message}", t)
+                fallback
+            }
         }
+    }
+
+    private fun defaultPresets(): Array<String> = DspPresets.names.toTypedArray()
+
+    fun setSampleRate(sampleRate: Float) {
+        if (!sampleRate.isFinite() || sampleRate <= 0f) return
+        withHandle(Unit) { nativeSetSampleRate(it, sampleRate) }
     }
 
     fun setNumBands(numBands: Int) {
-        if (nativeHandle == 0L) return
-        try {
-            nativeSetNumBands(nativeHandle, numBands)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in setNumBands: ${t.message}")
-        }
+        if (numBands <= 0) return
+        withHandle(Unit) { nativeSetNumBands(it, numBands) }
     }
 
     fun setBandParameters(bandIndex: Int, type: Int, freq: Float, q: Float, gainDb: Float, enabled: Boolean) {
-        if (nativeHandle == 0L) return
-        try {
-            nativeSetBandParameters(nativeHandle, bandIndex, type, freq, q, gainDb, enabled)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in setBandParameters: ${t.message}")
-        }
+        if (bandIndex < 0 || !freq.isFinite() || !q.isFinite() || !gainDb.isFinite()) return
+        withHandle(Unit) { nativeSetBandParameters(it, bandIndex, type, freq, q, gainDb, enabled) }
     }
 
     fun setBandFreq(bandIndex: Int, freq: Float) {
-        if (nativeHandle == 0L) return
-        try {
-            nativeSetBandFreq(nativeHandle, bandIndex, freq)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in setBandFreq: ${t.message}")
-        }
+        if (bandIndex < 0 || !freq.isFinite()) return
+        withHandle(Unit) { nativeSetBandFreq(it, bandIndex, freq) }
     }
 
     fun setBandGain(bandIndex: Int, gainDb: Float) {
-        if (nativeHandle == 0L) return
-        try {
-            nativeSetBandGain(nativeHandle, bandIndex, gainDb)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in setBandGain: ${t.message}")
-        }
+        if (bandIndex < 0 || !gainDb.isFinite()) return
+        withHandle(Unit) { nativeSetBandGain(it, bandIndex, gainDb) }
     }
 
     fun setBandQ(bandIndex: Int, q: Float) {
-        if (nativeHandle == 0L) return
-        try {
-            nativeSetBandQ(nativeHandle, bandIndex, q)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in setBandQ: ${t.message}")
-        }
+        if (bandIndex < 0 || !q.isFinite()) return
+        withHandle(Unit) { nativeSetBandQ(it, bandIndex, q) }
     }
 
     fun getBandFreq(bandIndex: Int): Float {
-        if (nativeHandle == 0L) return 1000.0f
-        return try {
-            nativeGetBandFreq(nativeHandle, bandIndex)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in getBandFreq: ${t.message}")
-            1000.0f
-        }
+        if (bandIndex < 0) return 1000.0f
+        return withHandle(1000.0f) { nativeGetBandFreq(it, bandIndex) }
     }
 
     fun getBandGain(bandIndex: Int): Float {
-        if (nativeHandle == 0L) return 0.0f
-        return try {
-            nativeGetBandGain(nativeHandle, bandIndex)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in getBandGain: ${t.message}")
-            0.0f
-        }
+        if (bandIndex < 0) return 0.0f
+        return withHandle(0.0f) { nativeGetBandGain(it, bandIndex) }
     }
 
     fun getBandQ(bandIndex: Int): Float {
-        if (nativeHandle == 0L) return 1.414f
-        return try {
-            nativeGetBandQ(nativeHandle, bandIndex)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in getBandQ: ${t.message}")
-            1.414f
-        }
+        if (bandIndex < 0) return 1.414f
+        return withHandle(1.414f) { nativeGetBandQ(it, bandIndex) }
     }
 
     fun setPreamp(gainDb: Float) {
-        if (nativeHandle == 0L) return
-        try {
-            nativeSetPreamp(nativeHandle, gainDb)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in setPreamp: ${t.message}")
-        }
+        if (!gainDb.isFinite()) return
+        withHandle(Unit) { nativeSetPreamp(it, gainDb) }
     }
 
     fun setLimiterEnabled(enabled: Boolean) {
-        if (nativeHandle == 0L) return
-        try {
-            nativeSetLimiterEnabled(nativeHandle, enabled)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in setLimiterEnabled: ${t.message}")
-        }
+        withHandle(Unit) { nativeSetLimiterEnabled(it, enabled) }
     }
 
     fun setLimiterThreshold(thresholdDb: Float) {
-        if (nativeHandle == 0L) return
-        try {
-            nativeSetLimiterThreshold(nativeHandle, thresholdDb)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in setLimiterThreshold: ${t.message}")
-        }
+        if (!thresholdDb.isFinite()) return
+        withHandle(Unit) { nativeSetLimiterThreshold(it, thresholdDb) }
     }
 
     fun setLimiterRelease(releaseMs: Float) {
-        if (nativeHandle == 0L) return
-        try {
-            nativeSetLimiterRelease(nativeHandle, releaseMs)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in setLimiterRelease: ${t.message}")
-        }
+        if (!releaseMs.isFinite()) return
+        withHandle(Unit) { nativeSetLimiterRelease(it, releaseMs) }
     }
 
-    fun getLimiterGainReductionDb(): Float {
-        if (nativeHandle == 0L) return 0.0f
-        return try {
-            nativeGetLimiterGainReductionDb(nativeHandle)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in getLimiterGainReductionDb: ${t.message}")
-            0.0f
-        }
-    }
+    fun getLimiterGainReductionDb(): Float =
+        withHandle(0.0f) { nativeGetLimiterGainReductionDb(it) }
 
-    fun getAvailablePresets(): Array<String> {
-        if (nativeHandle == 0L) return arrayOf("Flat", "Bass Boost", "Electronic / Horeg", "Rock / Pop", "Vocal / Acoustic", "Classical")
-        return try {
-            nativeGetAvailablePresets(nativeHandle) ?: arrayOf("Flat", "Bass Boost", "Electronic / Horeg", "Rock / Pop", "Vocal / Acoustic", "Classical")
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in getAvailablePresets: ${t.message}")
-            arrayOf("Flat", "Bass Boost", "Electronic / Horeg", "Rock / Pop", "Vocal / Acoustic", "Classical")
-        }
-    }
+    fun getAvailablePresets(): Array<String> =
+        withHandle(defaultPresets()) { nativeGetAvailablePresets(it) ?: defaultPresets() }
 
     fun loadPreset(presetName: String) {
-        if (nativeHandle == 0L) return
-        try {
-            nativeLoadPreset(nativeHandle, presetName)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in loadPreset: ${t.message}")
-        }
+        withHandle(Unit) { nativeLoadPreset(it, presetName) }
     }
 
     fun processBuffer(left: FloatArray, right: FloatArray, numFrames: Int) {
-        if (nativeHandle == 0L) return
-        try {
-            nativeProcessBuffer(nativeHandle, left, right, numFrames)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error in processBuffer: ${t.message}")
-        }
+        val frames = minOf(numFrames, left.size, right.size)
+        if (frames <= 0) return
+        withHandle(Unit) { nativeProcessBuffer(it, left, right, frames) }
     }
 
     fun release() {
-        if (nativeHandle != 0L) {
-            try {
-                nativeDestroyEngine(nativeHandle)
-            } catch (t: Throwable) {
-                Log.e(TAG, "Error in release: ${t.message}")
-            } finally {
-                nativeHandle = 0L
+        synchronized(nativeLock) {
+            val handle = nativeHandle
+            if (handle != 0L) {
+                try {
+                    nativeDestroyEngine(handle)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Error in release: ${t.message}", t)
+                } finally {
+                    nativeHandle = 0L
+                }
             }
         }
     }

@@ -7,16 +7,19 @@ import android.media.audiofx.Virtualizer
 import android.media.audiofx.Visualizer
 import android.os.Build
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
 import kotlin.math.roundToInt
 
 /**
@@ -111,7 +114,24 @@ object GlobalAudioEffectManager {
     private var activeVisualizer: Visualizer? = null
 
     private var meterJob: Job? = null
-    private val meterScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Volatile
+    private var meterGeneration = 0L
+
+    // Semua operasi Visualizer dijalankan berurutan pada satu thread khusus agar
+    // tidak ada akses/release bersamaan dari thread berbeda (penyebab native crash).
+    private val meterDispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "RafaDspMeter").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+    private val meterScope = CoroutineScope(SupervisorJob() + meterDispatcher)
+
+    private fun sanitizeFloat(value: Float, min: Float, max: Float, fallback: Float = 0f): Float =
+        if (value.isFinite()) value.coerceIn(min, max) else fallback
+
+    fun reportError(message: String) {
+        synchronized(lock) {
+            _lastError.value = message
+        }
+    }
 
     // =====================================================================
     // Restore state (dipakai saat memuat preferensi tersimpan)
@@ -129,14 +149,14 @@ object GlobalAudioEffectManager {
         stereoWidthEnabled: Boolean
     ) {
         synchronized(lock) {
-            _preampDb.value = preampDb.coerceIn(-24f, 24f)
+            _preampDb.value = sanitizeFloat(preampDb, -24f, 24f, 0f)
             _bandGains.value = normalizeList(bandGainsDb, List(BAND_COUNT) { 0f }, -24f, 24f)
             _bandFreqs.value = normalizeList(bandFreqsHz, defaultBandFreqs, 20f, 20000f)
             _bandQs.value = normalizeList(bandQsList, defaultBandQs, 0.3f, 12f)
             _limiterEnabled.value = limiterEnabled
-            _limiterThresholdDb.value = limiterThresholdDb.coerceIn(-60f, 0f)
-            _limiterCeilingDb.value = limiterCeilingDb.coerceIn(-60f, 0f)
-            _limiterReleaseMs.value = limiterReleaseMs.coerceIn(5f, 1000f)
+            _limiterThresholdDb.value = sanitizeFloat(limiterThresholdDb, -60f, 0f, -0.5f)
+            _limiterCeilingDb.value = sanitizeFloat(limiterCeilingDb, -60f, 0f, -0.1f)
+            _limiterReleaseMs.value = sanitizeFloat(limiterReleaseMs, 5f, 1000f, 50f)
             _bassEnhanceEnabled.value = bassEnhanceEnabled
             _stereoWidthEnabled.value = stereoWidthEnabled
             if (_isRunning.value) {
@@ -152,7 +172,9 @@ object GlobalAudioEffectManager {
         min: Float,
         max: Float
     ): List<Float> = List(BAND_COUNT) { i ->
-        source.getOrElse(i) { fallback.getOrElse(i) { 0f } }.coerceIn(min, max)
+        val fallbackValue = fallback.getOrElse(i) { 0f }
+        val raw = source.getOrElse(i) { fallbackValue }
+        sanitizeFloat(raw, min, max, sanitizeFloat(fallbackValue, min, max, 0f))
     }
 
     // =====================================================================
@@ -299,14 +321,17 @@ object GlobalAudioEffectManager {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
 
         // Preamp memakai input gain (dB) sehingga terpisah dari kurva EQ.
-        dp.setInputGainAllChannelsTo(_preampDb.value.coerceIn(-24f, 24f))
+        dp.setInputGainAllChannelsTo(sanitizeFloat(_preampDb.value, -24f, 24f, 0f))
 
         // Band frekuensi harus tidak menurun (monoton) untuk DynamicsProcessing.
         val cutoffs = sanitizedCutoffs()
         val gains = _bandGains.value
         val bass = bassBoostPerBand()
         for (i in 0 until BAND_COUNT) {
-            val gain = (gains.getOrElse(i) { 0f } + bass.getOrElse(i) { 0f }).coerceIn(-24f, 24f)
+            val gain = sanitizeFloat(
+                gains.getOrElse(i) { 0f } + bass.getOrElse(i) { 0f },
+                -24f, 24f, 0f
+            )
             val band = DynamicsProcessing.EqBand(true, cutoffs[i], gain)
             dp.setPreEqBandAllChannelsTo(i, band)
         }
@@ -318,7 +343,7 @@ object GlobalAudioEffectManager {
             _limiterEnabled.value,
             0,                                  // linkGroup: kanan-kiri tertaut
             1f,                                 // attackTime (ms)
-            _limiterReleaseMs.value.coerceIn(5f, 1000f),
+            sanitizeFloat(_limiterReleaseMs.value, 5f, 1000f, 50f),
             20f,                                // ratio N:1
             effectiveThreshold,
             0f                                  // postGain
@@ -331,15 +356,21 @@ object GlobalAudioEffectManager {
         val out = FloatArray(BAND_COUNT)
         var previous = 20f
         for (i in 0 until BAND_COUNT) {
-            val f = freqs.getOrElse(i) { defaultBandFreqs[i] }.coerceIn(20f, 20000f)
+            val fallback = defaultBandFreqs.getOrElse(i) { 1000f }
+            val f = sanitizeFloat(freqs.getOrElse(i) { fallback }, 20f, 20000f, fallback)
             out[i] = maxOf(f, previous)
             previous = out[i]
         }
         return out
     }
 
-    private fun effectiveLimiterThresholdDb(): Float =
-        minOf(_limiterThresholdDb.value, _limiterCeilingDb.value).coerceIn(-60f, 0f)
+    private fun effectiveLimiterThresholdDb(): Float = sanitizeFloat(
+        minOf(
+            sanitizeFloat(_limiterThresholdDb.value, -60f, 0f, -0.5f),
+            sanitizeFloat(_limiterCeilingDb.value, -60f, 0f, -0.1f)
+        ),
+        -60f, 0f, -0.5f
+    )
 
     private fun applyLegacyEqLocked(eq: Equalizer) {
         val numBands = eq.numberOfBands.toInt().coerceAtLeast(1)
@@ -410,9 +441,11 @@ object GlobalAudioEffectManager {
     private fun startMeteringLocked() {
         stopMeteringLocked()
         _meterAvailable.value = false
+        val generation = ++meterGeneration
 
-        val job = meterScope.launch {
-            val myJob = coroutineContext[Job]
+        // Coroutine dikelola penuh oleh thread metering: hanya coroutine ini yang
+        // membuat, memakai, dan melepaskan Visualizer (mencegah double release).
+        val job = meterScope.launch(start = CoroutineStart.LAZY) {
             var vis: Visualizer? = null
             try {
                 vis = Visualizer(GLOBAL_AUDIO_SESSION_ID)
@@ -428,13 +461,15 @@ object GlobalAudioEffectManager {
                 }
 
                 activeVisualizer = vis
-                _meterAvailable.value = true
+                if (meterGeneration == generation) {
+                    _meterAvailable.value = true
+                }
                 val measurement = Visualizer.MeasurementPeakRms()
                 var smoothedLevel = -96f
                 var smoothedLufs = -96f
                 var smoothedGr = 0f
 
-                while (isActive) {
+                while (isActive && meterGeneration == generation) {
                     val status = vis.getMeasurementPeakRms(measurement)
                     if (status == Visualizer.SUCCESS) {
                         // mPeak / mRms dalam millibels (mB), 0 mB = full scale.
@@ -453,20 +488,24 @@ object GlobalAudioEffectManager {
                         }
                         smoothedGr = 0.30f * targetGr + 0.70f * smoothedGr
 
-                        _leftLevelDb.value = smoothedLevel
-                        _rightLevelDb.value = smoothedLevel
-                        _lufsLevel.value = smoothedLufs
-                        _gainReductionDb.value = smoothedGr
+                        if (meterGeneration == generation) {
+                            _leftLevelDb.value = smoothedLevel
+                            _rightLevelDb.value = smoothedLevel
+                            _lufsLevel.value = smoothedLufs
+                            _gainReductionDb.value = smoothedGr
+                        }
                     }
                     delay(80)
                 }
+            } catch (c: CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 Log.w(TAG, "Visualizer global tidak dapat digunakan: ${t.message}")
             } finally {
                 try { vis?.setEnabled(false) } catch (_: Throwable) {}
                 try { vis?.release() } catch (_: Throwable) {}
                 if (activeVisualizer === vis) activeVisualizer = null
-                if (meterJob === myJob) {
+                if (meterGeneration == generation) {
                     _meterAvailable.value = false
                     _leftLevelDb.value = -96f
                     _rightLevelDb.value = -96f
@@ -476,20 +515,15 @@ object GlobalAudioEffectManager {
             }
         }
         meterJob = job
+        job.start()
     }
 
     private fun stopMeteringLocked() {
+        // Cukup batalkan job; pelepasan Visualizer dilakukan di blok finally
+        // pada thread metering agar tidak terjadi akses/release bersamaan.
+        meterGeneration++
         try { meterJob?.cancel() } catch (_: Throwable) {}
         meterJob = null
-        try {
-            activeVisualizer?.let {
-                try { it.setEnabled(false) } catch (_: Throwable) {}
-                try { it.release() } catch (_: Throwable) {}
-            }
-        } catch (_: Throwable) {
-        } finally {
-            activeVisualizer = null
-        }
         _meterAvailable.value = false
         _leftLevelDb.value = -96f
         _rightLevelDb.value = -96f
@@ -502,7 +536,7 @@ object GlobalAudioEffectManager {
     // =====================================================================
     fun setPreamp(value: Float) {
         synchronized(lock) {
-            _preampDb.value = value.coerceIn(-24f, 24f)
+            _preampDb.value = sanitizeFloat(value, -24f, 24f, 0f)
             applyEqLimiterLocked()
         }
     }
@@ -511,7 +545,7 @@ object GlobalAudioEffectManager {
         if (index !in 0 until BAND_COUNT) return
         synchronized(lock) {
             _bandGains.value = _bandGains.value.toMutableList().also {
-                it[index] = gainDb.coerceIn(-24f, 24f)
+                it[index] = sanitizeFloat(gainDb, -24f, 24f, 0f)
             }
             applyEqLimiterLocked()
         }
@@ -527,8 +561,9 @@ object GlobalAudioEffectManager {
     fun setBandFreq(index: Int, freqHz: Float) {
         if (index !in 0 until BAND_COUNT) return
         synchronized(lock) {
+            val fallback = defaultBandFreqs.getOrElse(index) { 1000f }
             _bandFreqs.value = _bandFreqs.value.toMutableList().also {
-                it[index] = freqHz.coerceIn(20f, 20000f)
+                it[index] = sanitizeFloat(freqHz, 20f, 20000f, fallback)
             }
             applyEqLimiterLocked()
         }
@@ -538,8 +573,10 @@ object GlobalAudioEffectManager {
         if (index !in 0 until BAND_COUNT) return
         // DynamicsProcessing EqBand tidak memiliki parameter Q; nilai tetap disimpan
         // untuk mesin native dan kurva respons di UI.
-        _bandQs.value = _bandQs.value.toMutableList().also {
-            it[index] = q.coerceIn(0.3f, 12f)
+        synchronized(lock) {
+            _bandQs.value = _bandQs.value.toMutableList().also {
+                it[index] = sanitizeFloat(q, 0.3f, 12f, 1.4f)
+            }
         }
     }
 
@@ -549,9 +586,10 @@ object GlobalAudioEffectManager {
             val freqs = _bandFreqs.value.toMutableList()
             val qs = _bandQs.value.toMutableList()
             val gains = _bandGains.value.toMutableList()
-            freqs[index] = freqHz.coerceIn(20f, 20000f)
-            qs[index] = q.coerceIn(0.3f, 12f)
-            gains[index] = gainDb.coerceIn(-24f, 24f)
+            val fallbackFreq = defaultBandFreqs.getOrElse(index) { 1000f }
+            freqs[index] = sanitizeFloat(freqHz, 20f, 20000f, fallbackFreq)
+            qs[index] = sanitizeFloat(q, 0.3f, 12f, 1.4f)
+            gains[index] = sanitizeFloat(gainDb, -24f, 24f, 0f)
             _bandFreqs.value = freqs
             _bandQs.value = qs
             _bandGains.value = gains
@@ -568,21 +606,21 @@ object GlobalAudioEffectManager {
 
     fun setLimiterThreshold(thresholdDb: Float) {
         synchronized(lock) {
-            _limiterThresholdDb.value = thresholdDb.coerceIn(-60f, 0f)
+            _limiterThresholdDb.value = sanitizeFloat(thresholdDb, -60f, 0f, -0.5f)
             applyEqLimiterLocked()
         }
     }
 
     fun setLimiterCeiling(ceilingDb: Float) {
         synchronized(lock) {
-            _limiterCeilingDb.value = ceilingDb.coerceIn(-60f, 0f)
+            _limiterCeilingDb.value = sanitizeFloat(ceilingDb, -60f, 0f, -0.1f)
             applyEqLimiterLocked()
         }
     }
 
     fun setLimiterRelease(releaseMs: Float) {
         synchronized(lock) {
-            _limiterReleaseMs.value = releaseMs.coerceIn(5f, 1000f)
+            _limiterReleaseMs.value = sanitizeFloat(releaseMs, 5f, 1000f, 50f)
             applyEqLimiterLocked()
         }
     }

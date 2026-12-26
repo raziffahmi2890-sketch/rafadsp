@@ -25,8 +25,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rafaaudio.rafadsp.audio.AudioEngineManager
-import kotlinx.coroutines.delay
 import kotlin.math.abs
+
+private fun Float.safeRange(min: Float, max: Float, fallback: Float = 0f): Float =
+    if (isFinite()) coerceIn(min, max) else fallback
+
+private fun Float.safeFraction(): Float =
+    if (isFinite()) coerceIn(0f, 1f) else 0f
 
 @Composable
 fun LimiterScreen(
@@ -39,7 +44,10 @@ fun LimiterScreen(
     val releaseMs by audioEngine.limiterReleaseMs.collectAsState()
     val gainReductionDb by audioEngine.gainReductionDb.collectAsState()
     val meterAvailable by audioEngine.meterAvailable.collectAsState()
-    val effectiveLimitDb = minOf(thresholdDb, ceilingDb)
+    val safeThresholdDb = thresholdDb.safeRange(-24f, 0f, -0.5f)
+    val safeCeilingDb = ceilingDb.safeRange(-6f, 0f, -0.1f)
+    val safeReleaseMs = releaseMs.safeRange(5f, 500f, 50f)
+    val effectiveLimitDb = minOf(safeThresholdDb, safeCeilingDb).safeRange(-48f, 0f, -0.5f)
 
     // Interactive draggable marker point input level in dB (-48f to 0f)
     var markerInputDb by remember { mutableStateOf(-12f) }
@@ -113,17 +121,21 @@ fun LimiterScreen(
                         .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragStart = { offset ->
-                                    isDraggingMarker = true
                                     val w = size.width.toFloat()
-                                    val fraction = (offset.x / w).coerceIn(0f, 1f)
-                                    markerInputDb = -48f + fraction * 48f
+                                    if (w > 0f) {
+                                        isDraggingMarker = true
+                                        val fraction = (offset.x / w).coerceIn(0f, 1f)
+                                        markerInputDb = -48f + fraction * 48f
+                                    }
                                 },
                                 onDragEnd = { isDraggingMarker = false },
                                 onDragCancel = { isDraggingMarker = false },
                                 onDrag = { change, dragAmount ->
                                     val w = size.width.toFloat()
-                                    val fraction = (change.position.x / w).coerceIn(0f, 1f)
-                                    markerInputDb = -48f + fraction * 48f
+                                    if (w > 0f) {
+                                        val fraction = (change.position.x / w).safeFraction()
+                                        markerInputDb = -48f + fraction * 48f
+                                    }
                                 }
                             )
                         }
@@ -316,7 +328,7 @@ fun LimiterScreen(
                     contentAlignment = Alignment.CenterStart
                 ) {
                     val currentGr = gainReductionDb
-                    val fraction = (kotlin.math.abs(currentGr) / 12f).coerceIn(0f, 1f)
+                    val fraction = (abs(currentGr) / 12f).safeFraction()
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
@@ -358,10 +370,10 @@ fun LimiterScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(text = "Batas Output (Ceiling)", fontWeight = FontWeight.Bold, color = Color(0xFFFFFFFF), fontSize = 12.sp)
-                        Text(text = "%.1f dBFS".format(ceilingDb), color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(text = "%.1f dBFS".format(safeCeilingDb), color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                     Slider(
-                        value = ceilingDb,
+                        value = safeCeilingDb,
                         onValueChange = { audioEngine.setLimiterCeiling(it) },
                         valueRange = -6.0f..0.0f,
                         modifier = Modifier.height(20.dp),
@@ -376,10 +388,10 @@ fun LimiterScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(text = "Ambang Batas (Threshold)", fontWeight = FontWeight.Bold, color = Color(0xFFFFFFFF), fontSize = 12.sp)
-                        Text(text = "%.1f dB".format(thresholdDb), color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(text = "%.1f dB".format(safeThresholdDb), color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                     Slider(
-                        value = thresholdDb,
+                        value = safeThresholdDb,
                         onValueChange = { audioEngine.setLimiterThreshold(it) },
                         valueRange = -24.0f..0.0f,
                         modifier = Modifier.height(20.dp),
@@ -394,10 +406,10 @@ fun LimiterScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(text = "Waktu Lepas (Release)", fontWeight = FontWeight.Bold, color = Color(0xFFFFFFFF), fontSize = 12.sp)
-                        Text(text = "%.0f ms".format(releaseMs), color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(text = "%.0f ms".format(safeReleaseMs), color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                     Slider(
-                        value = releaseMs,
+                        value = safeReleaseMs,
                         onValueChange = { audioEngine.setLimiterRelease(it) },
                         valueRange = 5.0f..500.0f,
                         modifier = Modifier.height(20.dp),

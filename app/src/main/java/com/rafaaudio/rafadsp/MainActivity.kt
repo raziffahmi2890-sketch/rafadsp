@@ -224,10 +224,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        try {
-            audioEngineManager.release()
-        } catch (t: Throwable) {
-            Log.w("MainActivity", "Error releasing audioEngineManager: ${t.message}")
+        if (::audioEngineManager.isInitialized) {
+            try {
+                audioEngineManager.release()
+            } catch (t: Throwable) {
+                Log.w("MainActivity", "Error releasing audioEngineManager: ${t.message}")
+            }
         }
     }
 }

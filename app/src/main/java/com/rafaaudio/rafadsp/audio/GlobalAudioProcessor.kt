@@ -120,6 +120,7 @@ class GlobalAudioProcessor(
                 val minBufferSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, channelMask, AudioFormat.ENCODING_PCM_FLOAT)
                 if (minBufferSize <= 0) {
                     val msg = "Perangkat tidak mendukung capture audio float"
+                    stopInternal()
                     _lastError.value = msg
                     onError(msg)
                     return
@@ -140,8 +141,9 @@ class GlobalAudioProcessor(
 
                 if (record.state != AudioRecord.STATE_INITIALIZED) {
                     val msg = "Gagal inisialisasi AudioRecord (capture global)"
+                    try { record.release() } catch (_: Throwable) {}
+                    stopInternal()
                     _lastError.value = msg
-                    record.release()
                     onError(msg)
                     return
                 }
@@ -169,9 +171,10 @@ class GlobalAudioProcessor(
                     .build()
                 if (track.state != AudioTrack.STATE_INITIALIZED) {
                     val msg = "Gagal inisialisasi AudioTrack (output)"
+                    try { track.release() } catch (_: Throwable) {}
+                    try { record.release() } catch (_: Throwable) {}
+                    stopInternal()
                     _lastError.value = msg
-                    track.release()
-                    record.release()
                     onError(msg)
                     return
                 }
@@ -210,79 +213,89 @@ class GlobalAudioProcessor(
         val right = FloatArray(frames)
         val interleaved = FloatArray(frames * CHANNEL_COUNT)
 
-        while (processorScope?.isActive == true && _isRunning.value) {
-            val read = record.read(interleaved, 0, interleaved.size, AudioRecord.READ_BLOCKING)
-            if (read > 0) {
-                val readFrames = read / CHANNEL_COUNT
-                // Deinterleave stereo -> L/R
-                for (i in 0 until readFrames) {
-                    left[i] = interleaved[i * CHANNEL_COUNT]
-                    right[i] = interleaved[i * CHANNEL_COUNT + 1]
+        try {
+            while (processorScope?.isActive == true && _isRunning.value) {
+                val read = record.read(interleaved, 0, interleaved.size, AudioRecord.READ_BLOCKING)
+                if (read > 0) {
+                    val readFrames = minOf(read / CHANNEL_COUNT, frames)
+                    if (readFrames <= 0) continue
+                    // Deinterleave stereo -> L/R
+                    for (i in 0 until readFrames) {
+                        left[i] = interleaved[i * CHANNEL_COUNT]
+                        right[i] = interleaved[i * CHANNEL_COUNT + 1]
+                    }
+
+                    // Proses melalui mesin DSP native (EQ + Limiter + Preamp)
+                    audioEngine.processGlobalBuffer(left, right, readFrames)
+
+                    // Re-interleave hasil
+                    for (i in 0 until readFrames) {
+                        interleaved[i * CHANNEL_COUNT] = left[i]
+                        interleaved[i * CHANNEL_COUNT + 1] = right[i]
+                    }
+
+                    // Tulis ke output (blocking write agar tidak buffer overflow)
+                    var offset = 0
+                    var toWrite = readFrames * CHANNEL_COUNT
+                    while (toWrite > 0 && _isRunning.value) {
+                        val written = track.write(interleaved, offset, toWrite, AudioTrack.WRITE_BLOCKING)
+                        if (written <= 0) break
+                        offset += written
+                        toWrite -= written
+                    }
+
+                    _capturedFrames.value = _capturedFrames.value + readFrames
+                } else if (read < 0) {
+                    Log.w(TAG, "AudioRecord.read error: $read")
+                    _lastError.value = "Pembacaan audio global gagal ($read)"
+                    break
                 }
-
-                // Proses melalui mesin DSP native (EQ + Limiter + Preamp)
-                audioEngine.processGlobalBuffer(left, right, readFrames)
-
-                // Re-interleave hasil
-                for (i in 0 until readFrames) {
-                    interleaved[i * CHANNEL_COUNT] = left[i]
-                    interleaved[i * CHANNEL_COUNT + 1] = right[i]
-                }
-
-                // Tulis ke output (blocking write agar tidak buffer overflow)
-                var offset = 0
-                var toWrite = read
-                while (toWrite > 0 && _isRunning.value) {
-                    val written = track.write(interleaved, offset, toWrite, AudioTrack.WRITE_BLOCKING)
-                    if (written <= 0) break
-                    offset += written
-                    toWrite -= written
-                }
-
-                _capturedFrames.value = _capturedFrames.value + readFrames
-            } else if (read < 0) {
-                Log.w(TAG, "AudioRecord.read error: $read")
-                break
             }
+        } catch (t: Throwable) {
+            // Jangan biarkan exception di thread audio mematikan proses aplikasi.
+            Log.e(TAG, "Loop pemrosesan audio global berhenti: ${t.message}", t)
+            _lastError.value = "Pemrosesan audio global berhenti: ${t.message}"
+        } finally {
+            stopInternal()
         }
     }
 
     /** Menghentikan pemrosesan audio global dengan aman. */
     fun stop() {
-        synchronized(lock) {
-            stopInternal()
-        }
+        stopInternal()
     }
 
     private fun stopInternal() {
-        try {
-            _isRunning.value = false
-            processorScope?.cancel()
-            processorScope = null
+        synchronized(lock) {
+            try {
+                _isRunning.value = false
+                processorScope?.cancel()
+                processorScope = null
 
-            val rec = audioRecord
-            if (rec != null) {
-                try { rec.stop() } catch (_: Throwable) {}
-                try { rec.release() } catch (_: Throwable) {}
+                val rec = audioRecord
+                if (rec != null) {
+                    try { rec.stop() } catch (_: Throwable) {}
+                    try { rec.release() } catch (_: Throwable) {}
+                }
+                audioRecord = null
+
+                val trk = audioTrack
+                if (trk != null) {
+                    try { trk.stop() } catch (_: Throwable) {}
+                    try { trk.release() } catch (_: Throwable) {}
+                }
+                audioTrack = null
+
+                val proj = mediaProjection
+                if (proj != null) {
+                    try { proj.stop() } catch (_: Throwable) {}
+                }
+                mediaProjection = null
+
+                Log.i(TAG, "Global audio processing dihentikan")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Error saat menghentikan global audio: ${t.message}")
             }
-            audioRecord = null
-
-            val trk = audioTrack
-            if (trk != null) {
-                try { trk.stop() } catch (_: Throwable) {}
-                try { trk.release() } catch (_: Throwable) {}
-            }
-            audioTrack = null
-
-            val proj = mediaProjection
-            if (proj != null) {
-                try { proj.stop() } catch (_: Throwable) {}
-            }
-            mediaProjection = null
-
-            Log.i(TAG, "Global audio processing dihentikan")
-        } catch (t: Throwable) {
-            Log.w(TAG, "Error saat menghentikan global audio: ${t.message}")
         }
     }
 }

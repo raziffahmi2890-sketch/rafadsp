@@ -33,10 +33,16 @@ class GlobalAudioService : Service() {
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, GlobalAudioService::class.java).apply {
-                action = ACTION_STOP
+            try {
+                GlobalAudioEffectManager.stop()
+            } catch (t: Throwable) {
+                Log.w(TAG, "Error stopping effect manager: ${t.message}")
             }
-            context.startService(intent)
+            try {
+                context.stopService(Intent(context, GlobalAudioService::class.java))
+            } catch (t: Throwable) {
+                Log.w(TAG, "Error stopping service: ${t.message}")
+            }
         }
     }
 
@@ -54,10 +60,21 @@ class GlobalAudioService : Service() {
                 return START_NOT_STICKY
             }
             else -> {
-                startForegroundCompat()
+                if (!startForegroundCompat()) {
+                    GlobalAudioEffectManager.reportError(
+                        "Gagal menampilkan notifikasi layanan latar depan"
+                    )
+                    GlobalAudioEffectManager.stop()
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 // Requirement 3: Prevent duplicate DSP initialization between MainActivity/ViewModel and the ForegroundService onStartCommand
                 if (!GlobalAudioEffectManager.isRunning.value) {
-                    GlobalAudioEffectManager.start()
+                    if (!GlobalAudioEffectManager.start()) {
+                        stopForegroundCompat()
+                        stopSelf()
+                        return START_NOT_STICKY
+                    }
                 }
             }
         }
@@ -65,9 +82,9 @@ class GlobalAudioService : Service() {
     }
 
     @Suppress("DEPRECATION")
-    private fun startForegroundCompat() {
-        val notification = buildNotification()
-        try {
+    private fun startForegroundCompat(): Boolean {
+        return try {
+            val notification = buildNotification()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 startForeground(
                     NOTIFICATION_ID,
@@ -78,8 +95,10 @@ class GlobalAudioService : Service() {
                 startForeground(NOTIFICATION_ID, notification)
             }
             Log.i(TAG, "Foreground service dimulai")
+            true
         } catch (t: Throwable) {
-            Log.e(TAG, "Gagal start foreground: ${t.message}")
+            Log.e(TAG, "Gagal start foreground: ${t.message}", t)
+            false
         }
     }
 
@@ -98,16 +117,21 @@ class GlobalAudioService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Global DSP Audio",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Menampilkan notifikasi saat pemrosesan audio global aktif"
-                setShowBadge(false)
+            try {
+                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    ?: return
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "Global DSP Audio",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Menampilkan notifikasi saat pemrosesan audio global aktif"
+                    setShowBadge(false)
+                }
+                manager.createNotificationChannel(channel)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Gagal membuat channel notifikasi: ${t.message}")
             }
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(channel)
         }
     }
 
@@ -124,6 +148,16 @@ class GlobalAudioService : Service() {
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setOngoing(true)
             .build()
+    }
+
+    override fun onDestroy() {
+        try {
+            stopForegroundCompat()
+            GlobalAudioEffectManager.stop()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error saat membersihkan service: ${t.message}")
+        }
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

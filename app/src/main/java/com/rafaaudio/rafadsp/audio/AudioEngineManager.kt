@@ -52,7 +52,13 @@ class AudioEngineManager(
     }
 
     private val prefs: SharedPreferences? = if (!isInspectionMode && context != null) {
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        try {
+            (context.applicationContext ?: context)
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Gagal membuka preferensi DSP: ${t.message}")
+            null
+        }
     } else {
         null
     }
@@ -159,7 +165,11 @@ class AudioEngineManager(
     private fun parseFloats(raw: String?, fallback: List<Float>): List<Float> {
         if (raw.isNullOrBlank()) return fallback
         return try {
-            raw.split(",").map { it.trim().toFloat() }
+            val parsed = raw.split(",").map { token ->
+                val value = token.trim().toFloat()
+                if (value.isFinite()) value else null
+            }
+            List(fallback.size) { i -> parsed.getOrNull(i) ?: fallback[i] }
         } catch (_: Throwable) {
             fallback
         }
@@ -278,6 +288,13 @@ class AudioEngineManager(
 
     fun setLimiterCeiling(ceilingDb: Float) {
         GlobalAudioEffectManager.setLimiterCeiling(ceilingDb)
+        try {
+            val threshold = GlobalAudioEffectManager.limiterThresholdDb.value
+            val ceiling = GlobalAudioEffectManager.limiterCeilingDb.value
+            nativeEngine?.setLimiterThreshold(minOf(threshold, ceiling))
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error setting limiter ceiling: ${t.message}")
+        }
         persistState()
     }
 
@@ -334,7 +351,8 @@ class AudioEngineManager(
 
     fun processTestBuffer(left: FloatArray, right: FloatArray) {
         try {
-            nativeEngine?.processBuffer(left, right, left.size)
+            val frames = minOf(left.size, right.size)
+            if (frames > 0) nativeEngine?.processBuffer(left, right, frames)
             updateMeter()
         } catch (t: Throwable) {
             Log.w(TAG, "Error processing test buffer: ${t.message}")
@@ -343,7 +361,8 @@ class AudioEngineManager(
 
     fun processGlobalBuffer(left: FloatArray, right: FloatArray, numFrames: Int) {
         try {
-            nativeEngine?.processBuffer(left, right, numFrames)
+            val frames = minOf(numFrames, left.size, right.size)
+            if (frames > 0) nativeEngine?.processBuffer(left, right, frames)
         } catch (t: Throwable) {
             Log.w(TAG, "Error processing global buffer: ${t.message}")
         }

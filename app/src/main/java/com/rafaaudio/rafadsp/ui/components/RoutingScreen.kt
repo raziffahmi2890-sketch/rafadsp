@@ -99,10 +99,17 @@ fun RoutingScreen(
                 override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = refresh()
                 override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = refresh()
             }
-            audioManager.registerAudioDeviceCallback(callback, null)
+            var registered = false
+            try {
+                audioManager.registerAudioDeviceCallback(callback, null)
+                registered = true
+            } catch (_: Throwable) {
+            }
             refresh()
             onDispose {
-                try { audioManager.unregisterAudioDeviceCallback(callback) } catch (_: Throwable) {}
+                if (registered) {
+                    try { audioManager.unregisterAudioDeviceCallback(callback) } catch (_: Throwable) {}
+                }
             }
         }
     }
@@ -115,11 +122,21 @@ fun RoutingScreen(
                 GlobalAudioService.stop(context)
             } catch (_: Throwable) {}
         } else {
-            val success = GlobalAudioEffectManager.start()
+            val success = try {
+                GlobalAudioEffectManager.start()
+            } catch (t: Throwable) {
+                GlobalAudioEffectManager.reportError("Gagal memulai efek global: ${t.message}")
+                false
+            }
             if (success) {
                 try {
                     GlobalAudioService.start(context)
-                } catch (_: Throwable) {}
+                } catch (t: Throwable) {
+                    GlobalAudioEffectManager.stop()
+                    GlobalAudioEffectManager.reportError(
+                        "Gagal menjalankan layanan latar depan: ${t.message}"
+                    )
+                }
             }
         }
     }
