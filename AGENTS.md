@@ -24,7 +24,7 @@ Equalizer 5-band, Preamp, Limiter, Preset, Bass Enhance, Stereo Width, VU/LUFS/G
 - Jangan memakai nilai acak/simulasi untuk meter VU/LUFS/GR atau fitur audio. Gunakan pengukuran nyata (`Visualizer(0)` mode `MEASUREMENT_MODE_PEAK_RMS`) dan fallback aman (`--`) bila tidak tersedia.
 - `DynamicsProcessing.EqBand` mensyaratkan cutoff frequency tidak menurun per band; pertahankan sanitasi frekuensi monoton.
 - Preamp memakai `setInputGainAllChannelsTo`; limiter stage selalu `inUse = true` agar toggle runtime berfungsi; threshold efektif = `min(threshold, ceiling)`.
-- Jaga kompatibilitas `minSdk 24`: bungkus API baru dengan guard versi (`Build.VERSION.SDK_INT >= Build.VERSION_CODES.P` untuk `DynamicsProcessing`).
+- Jaga kompatibilitas `minSdk 29` (Android 10): bungkus API baru dengan guard versi (`Build.VERSION.SDK_INT >= Build.VERSION_CODES.P` untuk `DynamicsProcessing`).
 - Semua pemanggilan efek audio harus aman terhadap `Throwable` (jangan crash bila perangkat tidak mendukung).
 - Pertahankan gaya kode dan pola yang sudah ada; jangan menambah dependensi baru tanpa alasan kuat.
 - Jangan commit file hasil build (`build/`, `.gradle/`, `.kotlin/`, APK).
