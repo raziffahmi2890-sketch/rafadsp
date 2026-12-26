@@ -35,6 +35,10 @@ fun LimiterScreen(
     val releaseMs by audioEngine.limiterReleaseMs.collectAsState()
     val gainReductionDb by audioEngine.gainReductionDb.collectAsState()
     val ceilingDb by audioEngine.limiterCeilingDb.collectAsState()
+    val levelLeftDb by audioEngine.levelLeftDb.collectAsState()
+    val levelRightDb by audioEngine.levelRightDb.collectAsState()
+    val levelLufsDb by audioEngine.levelLufsDb.collectAsState()
+    val effectiveLimitDb = minOf(thresholdDb, ceilingDb)
 
     // Interactive draggable marker point input level in dB (-48f to 0f)
     var markerInputDb by remember { mutableStateOf(-12f) }
@@ -65,14 +69,14 @@ fun LimiterScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Limiter Brickwall True-Peak",
+                        text = "Limiter Brickwall Peak",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFFFFFFF),
                         fontSize = 14.sp
                     )
                     Text(
-                        text = if (limiterEnabled) "AKTIF — Perlindungan puncak antar-sampel" else "NONAKTIF",
+                        text = if (limiterEnabled) "AKTIF — Pembatasan puncak sampel" else "NONAKTIF",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (limiterEnabled) Color(0xFF00E676) else Color(0xFFFF5722),
                         fontSize = 11.sp
@@ -196,12 +200,23 @@ fun LimiterScreen(
                     for (i in 0..stepCount) {
                         val fraction = i.toFloat() / stepCount
                         val inDb = minDb + fraction * dbRange
-                        // Transfer function: below threshold = 1:1 (outDb = inDb), above threshold = limited at thresholdDb (or ceilingDb)
+                        // Transfer function: below threshold = 1:1, above threshold = limited at min(threshold, ceiling)
                         val outDb = if (inDb <= thresholdDb) inDb else thresholdDb
+                        val limitedOutDb = minOf(outDb, ceilingDb)
                         val x = dbToX(inDb)
-                        val y = dbToY(outDb)
+                        val y = dbToY(limitedOutDb)
                         if (i == 0) curvePath.moveTo(x, y) else curvePath.lineTo(x, y)
                     }
+
+                    // Ceiling reference line
+                    val ceilingY = dbToY(ceilingDb.coerceIn(minDb, maxDb))
+                    drawLine(
+                        color = Color(0xFFFF5722).copy(alpha = 0.7f),
+                        start = Offset(0f, ceilingY),
+                        end = Offset(w, ceilingY),
+                        strokeWidth = 1.5.dp.toPx(),
+                        pathEffect = dashedEffect
+                    )
 
                     drawPath(
                         path = curvePath,
@@ -210,7 +225,7 @@ fun LimiterScreen(
                     )
 
                     // 5. Interactive Draggable Marker Point
-                    val markerOutDb = if (markerInputDb <= thresholdDb) markerInputDb else thresholdDb
+                    val markerOutDb = minOf(markerInputDb, effectiveLimitDb)
                     val markerX = dbToX(markerInputDb)
                     val markerY = dbToY(markerOutDb)
 
@@ -267,7 +282,7 @@ fun LimiterScreen(
                     Text(
                         text = "IN: %.1f dB | OUT: %.1f dB".format(
                             markerInputDb,
-                            if (markerInputDb <= thresholdDb) markerInputDb else thresholdDb
+                            minOf(markerInputDb, thresholdDb, ceilingDb)
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF00E5FF),
@@ -323,6 +338,34 @@ fun LimiterScreen(
                             )
                     )
                 }
+            }
+        }
+
+        // Live Output Level Meter (RMS L/R + combined)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF14171F))
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(text = "LEVEL OUTPUT (RMS)", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
+                    Text(
+                        text = if (levelLufsDb > -100f) "%.1f dBFS".format(levelLufsDb) else "-- dBFS",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF00E5FF),
+                        fontSize = 13.sp
+                    )
+                }
+                OutputLevelBar(label = "L", levelDb = levelLeftDb)
+                OutputLevelBar(label = "R", levelDb = levelRightDb)
             }
         }
 
@@ -401,6 +444,51 @@ fun LimiterScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun OutputLevelBar(
+    label: String,
+    levelDb: Float
+) {
+    val fraction = ((levelDb + 60f) / 60f).coerceIn(0f, 1f)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF8A94A6),
+            fontSize = 11.sp
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(12.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color(0xFF1E2330))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(fraction)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xFF00E5FF), Color(0xFF00E676), Color(0xFFFFC107))
+                        )
+                    )
+            )
+        }
+        Text(
+            text = if (levelDb > -100f) "%.1f".format(levelDb) else "--",
+            style = MaterialTheme.typography.labelSmall,
+            color = Color(0xFF00E5FF),
+            fontSize = 10.sp
+        )
     }
 }
 

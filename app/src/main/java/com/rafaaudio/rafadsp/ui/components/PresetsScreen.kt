@@ -95,6 +95,7 @@ fun PresetsScreen(
                                         "Bass Boost" -> "Peningkatan dentuman frekuensi rendah untuk EDM & hip-hop"
                                         "Rock / Pop" -> "Kejernihan mid-range seimbang dan pukulan dinamis"
                                         "Vocal / Acoustic" -> "Vokal hangat dengan nada tinggi yang transparan"
+                                        "Classical" -> "Ruang dan harmoni natural untuk orkestra & instrumen akustik"
                                         else -> "Respons frekuensi linear di semua band"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
