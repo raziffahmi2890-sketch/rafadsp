@@ -35,15 +35,14 @@ android {
 	
 	buildTypes {
 		release {
+			// Gunakan konfigurasi R8 standar (proguard-android-optimize).
+			// Blok "optimization { packageScope = ... }" sebelumnya menyebabkan
+			// IllegalAccessError pada kelas Kotlin/AndroidX saat aplikasi dibuka.
 			isMinifyEnabled = true
 			proguardFiles(
 				getDefaultProguardFile("proguard-android-optimize.txt"),
 				"proguard-rules.pro"
 			)
-			optimization {
-				enable = true
-				packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
-			}
 		}
 	}
 	compileOptions {
