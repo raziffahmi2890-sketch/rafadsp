@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -813,6 +814,12 @@ fun EqualizerScreen(
 
         // ===== PARAMETER BAND AKTIF =====
         val activeBand = bands[selectedBandIndex]
+        val activeFreq = freqs.getOrElse(selectedBandIndex) { activeBand.defaultFreq }
+            .safeRange(20f, 20000f, activeBand.defaultFreq)
+        val activeGain = gains.getOrElse(selectedBandIndex) { 0f }.safeRange(-15f, 15f)
+        val activeQ = qFactors.getOrElse(selectedBandIndex) { activeBand.defaultQ }
+            .safeRange(0.5f, 10.0f, activeBand.defaultQ)
+
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
