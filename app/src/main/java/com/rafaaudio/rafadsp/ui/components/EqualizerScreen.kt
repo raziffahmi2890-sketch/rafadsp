@@ -667,11 +667,16 @@ fun EqualizerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(6.dp)
             ) {
+                // Layer 1: Visualizer di paling belakang
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    AudioSpectrumVisualizer(modifier = Modifier.fillMaxSize())
+                }
+
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
+                        .padding(6.dp)
                         .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragStart = { offset ->
