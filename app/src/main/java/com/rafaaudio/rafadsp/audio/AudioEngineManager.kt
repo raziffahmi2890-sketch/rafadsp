@@ -83,6 +83,8 @@ class AudioEngineManager(
     val meterAvailable: StateFlow<Boolean> = GlobalAudioEffectManager.meterAvailable
     val leftLevelDb: StateFlow<Float> = GlobalAudioEffectManager.leftLevelDb
     val rightLevelDb: StateFlow<Float> = GlobalAudioEffectManager.rightLevelDb
+    val leftPeakHoldDb: StateFlow<Float> = GlobalAudioEffectManager.leftPeakHoldDb
+    val rightPeakHoldDb: StateFlow<Float> = GlobalAudioEffectManager.rightPeakHoldDb
     val lufsLevel: StateFlow<Float> = GlobalAudioEffectManager.lufsLevel
     val spectrumBars: StateFlow<List<Float>> = GlobalAudioEffectManager.spectrumBars
 
@@ -343,6 +345,10 @@ class AudioEngineManager(
             Log.w(TAG, "Error loading preset: ${t.message}")
         }
         persistState()
+    }
+
+    fun setRealtimeMetering(enabled: Boolean) {
+        GlobalAudioEffectManager.setRealtimeMeteringEnabled(enabled)
     }
 
     fun updateMeter() {
