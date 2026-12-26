@@ -31,12 +31,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val isInspection = false
-        try {
-            audioEngineManager = AudioEngineManager(isInspectionMode = isInspection)
+        audioEngineManager = try {
+            AudioEngineManager(isInspectionMode = false)
         } catch (t: Throwable) {
             Log.e("MainActivity", "Failed to initialize AudioEngineManager: ${t.message}", t)
-            audioEngineManager = AudioEngineManager(isInspectionMode = true)
+            try {
+                AudioEngineManager(isInspectionMode = true)
+            } catch (fallbackError: Throwable) {
+                Log.e("MainActivity", "Failed to initialize fallback audio engine: ${fallbackError.message}", fallbackError)
+                AudioEngineManager(isInspectionMode = true)
+            }
         }
         enableEdgeToEdge()
 
@@ -195,10 +199,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        try {
-            audioEngineManager.release()
-        } catch (t: Throwable) {
-            Log.w("MainActivity", "Error releasing audioEngineManager: ${t.message}")
+        if (::audioEngineManager.isInitialized) {
+            try {
+                audioEngineManager.release()
+            } catch (t: Throwable) {
+                Log.w("MainActivity", "Error releasing audioEngineManager: ${t.message}")
+            }
         }
     }
 }

@@ -1,7 +1,17 @@
 #include <jni.h>
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 #include "dsp_engine.hpp"
+
+namespace {
+void releaseFloatArray(JNIEnv *env, jfloatArray array, jfloat *ptr) {
+    if (env && array && ptr) {
+        env->ReleaseFloatArrayElements(array, ptr, 0);
+    }
+}
+}
 
 extern "C" {
 
@@ -138,15 +148,24 @@ Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeGetLimiterGainReductionDb
 JNIEXPORT jobjectArray JNICALL
 Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeGetAvailablePresets(JNIEnv *env, jobject thiz, jlong handle) {
     auto* engine = reinterpret_cast<DspEngine*>(handle);
-    if (!engine) return nullptr;
+    if (!engine || !env) return nullptr;
 
     std::vector<std::string> presets = engine->getAvailablePresets();
     jclass stringClass = env->FindClass("java/lang/String");
-    jobjectArray result = env->NewObjectArray(presets.size(), stringClass, env->NewStringUTF(""));
+    if (!stringClass) return nullptr;
+
+    jstring initial = env->NewStringUTF("");
+    jobjectArray result = env->NewObjectArray(static_cast<jsize>(presets.size()), stringClass, initial);
+    if (initial) env->DeleteLocalRef(initial);
+    if (!result) return nullptr;
 
     for (size_t i = 0; i < presets.size(); ++i) {
         jstring str = env->NewStringUTF(presets[i].c_str());
-        env->SetObjectArrayElement(result, i, str);
+        if (!str) {
+            env->DeleteLocalRef(result);
+            return nullptr;
+        }
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), str);
         env->DeleteLocalRef(str);
     }
     return result;
@@ -155,7 +174,7 @@ Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeGetAvailablePresets(JNIEn
 JNIEXPORT void JNICALL
 Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeLoadPreset(JNIEnv *env, jobject thiz, jlong handle, jstring presetName) {
     auto* engine = reinterpret_cast<DspEngine*>(handle);
-    if (!engine || !presetName) return;
+    if (!engine || !env || !presetName) return;
 
     const char* nameChars = env->GetStringUTFChars(presetName, nullptr);
     if (nameChars) {
@@ -167,16 +186,24 @@ Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeLoadPreset(JNIEnv *env, j
 JNIEXPORT void JNICALL
 Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeProcessBuffer(JNIEnv *env, jobject thiz, jlong handle, jfloatArray left, jfloatArray right, jint numFrames) {
     auto* engine = reinterpret_cast<DspEngine*>(handle);
-    if (!engine) return;
+    if (!engine || !env || !left || !right || numFrames <= 0) return;
+
+    const jsize leftLength = env->GetArrayLength(left);
+    const jsize rightLength = env->GetArrayLength(right);
+    const jint frames = std::min({numFrames, leftLength, rightLength});
+    if (frames <= 0) return;
 
     jfloat* lPtr = env->GetFloatArrayElements(left, nullptr);
+    if (!lPtr) return;
     jfloat* rPtr = env->GetFloatArrayElements(right, nullptr);
-
-    if (lPtr && rPtr) {
-        engine->processBuffer(lPtr, rPtr, numFrames);
-        env->ReleaseFloatArrayElements(left, lPtr, 0);
-        env->ReleaseFloatArrayElements(right, rPtr, 0);
+    if (!rPtr) {
+        releaseFloatArray(env, left, lPtr);
+        return;
     }
+
+    engine->processBuffer(lPtr, rPtr, frames);
+    env->ReleaseFloatArrayElements(left, lPtr, 0);
+    env->ReleaseFloatArrayElements(right, rPtr, 0);
 }
 
 }

@@ -86,7 +86,9 @@ public:
 private:
     float sampleRate;
     float preampMultiplier;
-    bool limiterEnabled;
+    std::atomic<bool> limiterEnabled;
+    float limiterThresholdDb;
+    float limiterReleaseMs;
     std::vector<BiquadFilter> leftFilters;
     std::vector<BiquadFilter> rightFilters;
     std::vector<FilterParameters> bandParams;

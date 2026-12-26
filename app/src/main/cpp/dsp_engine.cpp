@@ -1,6 +1,44 @@
 #include "dsp_engine.hpp"
 #include <algorithm>
 
+namespace {
+constexpr float kDefaultSampleRate = 44100.0f;
+constexpr int kMaxBands = 64;
+
+float sanitizeFloat(float value, float fallback, float minValue, float maxValue) {
+    if (!std::isfinite(value)) value = fallback;
+    if (value < minValue) value = minValue;
+    if (value > maxValue) value = maxValue;
+    return value;
+}
+
+float sanitizeSampleRate(float sampleRate) {
+    if (!std::isfinite(sampleRate) || sampleRate <= 0.0f) return kDefaultSampleRate;
+    return sampleRate;
+}
+
+float sanitizeFrequency(float frequency, float sampleRate) {
+    const float maxFrequency = sampleRate * 0.495f;
+    return sanitizeFloat(frequency, 1000.0f, 1.0f, maxFrequency);
+}
+
+float sanitizeQ(float q) {
+    return sanitizeFloat(q, 1.414f, 0.05f, 100.0f);
+}
+
+float sanitizeGain(float gainDb) {
+    return sanitizeFloat(gainDb, 0.0f, -60.0f, 60.0f);
+}
+
+FilterType sanitizeFilterType(FilterType type) {
+    const int value = static_cast<int>(type);
+    if (value < static_cast<int>(PEAK) || value > static_cast<int>(HIGH_PASS)) {
+        return PEAK;
+    }
+    return type;
+}
+} // namespace
+
 BiquadFilter::BiquadFilter() : b0(1.0f), b1(0.0f), b2(0.0f), a1(0.0f), a2(0.0f),
                                x1(0.0f), x2(0.0f), y1(0.0f), y2(0.0f) {}
 
@@ -9,8 +47,13 @@ void BiquadFilter::reset() {
 }
 
 void BiquadFilter::setParameters(FilterType type, float cutoffFreq, float q, float gainDb, float sampleRate) {
-    if (sampleRate <= 0.0f) sampleRate = 44100.0f;
-    float w0 = 2.0f * M_PI * cutoffFreq / sampleRate;
+    sampleRate = sanitizeSampleRate(sampleRate);
+    cutoffFreq = sanitizeFrequency(cutoffFreq, sampleRate);
+    q = sanitizeQ(q);
+    gainDb = sanitizeGain(gainDb);
+    type = sanitizeFilterType(type);
+
+    float w0 = 2.0f * static_cast<float>(M_PI) * cutoffFreq / sampleRate;
     float alpha = sinf(w0) / (2.0f * q);
     float A = powf(10.0f, gainDb / 40.0f);
 
@@ -66,11 +109,24 @@ void BiquadFilter::setParameters(FilterType type, float cutoffFreq, float q, flo
         }
     }
 
+    if (!std::isfinite(a0) || fabsf(a0) < 1e-6f) {
+        b0 = 1.0f;
+        b1 = b2 = a1 = a2 = 0.0f;
+        return;
+    }
+
     b0 /= a0;
     b1 /= a0;
     b2 /= a0;
     a1 /= a0;
     a2 /= a0;
+
+    // Fall back to pass-through if numerical issues produced invalid coefficients.
+    if (!std::isfinite(b0) || !std::isfinite(b1) || !std::isfinite(b2) ||
+        !std::isfinite(a1) || !std::isfinite(a2)) {
+        b0 = 1.0f;
+        b1 = b2 = a1 = a2 = 0.0f;
+    }
 }
 
 float BiquadFilter::process(float sample) {
@@ -87,11 +143,15 @@ Limiter::Limiter() : thresholdDb(-0.5f), thresholdLinear(powf(10.0f, -0.5f / 20.
                      releaseCoeff(expf(-1.0f / (44100.0f * 0.05f))), envelope(0.0f), latestGainReductionDb(0.0f) {}
 
 void Limiter::setParameters(float tDb, float releaseMs, float sampleRate) {
-    thresholdDb = tDb;
+    sampleRate = sanitizeSampleRate(sampleRate);
+    thresholdDb = sanitizeFloat(tDb, -0.5f, -60.0f, 0.0f);
     thresholdLinear = powf(10.0f, thresholdDb / 20.0f);
-    if (sampleRate <= 0.0f) sampleRate = 44100.0f;
+    releaseMs = sanitizeFloat(releaseMs, 50.0f, 0.1f, 5000.0f);
     float releaseSec = releaseMs / 1000.0f;
     releaseCoeff = expf(-1.0f / (sampleRate * releaseSec));
+    if (!std::isfinite(releaseCoeff)) {
+        releaseCoeff = 0.0f;
+    }
 }
 
 void Limiter::reset() {
@@ -100,10 +160,13 @@ void Limiter::reset() {
 }
 
 void Limiter::process(float* leftChannel, float* rightChannel, int numFrames) {
+    if (!leftChannel || !rightChannel || numFrames <= 0) return;
     float maxGrLinear = 1.0f;
     for (int i = 0; i < numFrames; ++i) {
         float l = leftChannel[i];
         float r = rightChannel[i];
+        if (!std::isfinite(l)) l = 0.0f;
+        if (!std::isfinite(r)) r = 0.0f;
         float peak = fmaxf(fabsf(l), fabsf(r));
 
         if (peak > envelope) {
@@ -113,9 +176,10 @@ void Limiter::process(float* leftChannel, float* rightChannel, int numFrames) {
         }
 
         float targetGain = 1.0f;
-        if (envelope > thresholdLinear) {
+        if (envelope > thresholdLinear && envelope > 0.0f) {
             targetGain = thresholdLinear / envelope;
         }
+        if (!std::isfinite(targetGain)) targetGain = 1.0f;
 
         if (targetGain < maxGrLinear) {
             maxGrLinear = targetGain;
@@ -127,28 +191,31 @@ void Limiter::process(float* leftChannel, float* rightChannel, int numFrames) {
 
     if (maxGrLinear < 1.0f) {
         float grDb = 20.0f * log10f(maxGrLinear);
-        latestGainReductionDb.store(grDb);
+        latestGainReductionDb.store(std::isfinite(grDb) ? grDb : 0.0f);
     } else {
         latestGainReductionDb.store(0.0f);
     }
 }
 
 // DspEngine implementation
-DspEngine::DspEngine() : sampleRate(44100.0f), preampMultiplier(1.0f), limiterEnabled(true) {
+DspEngine::DspEngine() : sampleRate(kDefaultSampleRate), preampMultiplier(1.0f), limiterEnabled(true),
+                         limiterThresholdDb(-0.5f), limiterReleaseMs(50.0f) {
     setNumBands(10);
-    limiter.setParameters(-0.5f, 50.0f, sampleRate);
+    limiter.setParameters(limiterThresholdDb, limiterReleaseMs, sampleRate);
     initPresets();
 }
 
 void DspEngine::setSampleRate(float sr) {
     std::lock_guard<std::mutex> lock(mutex);
-    sampleRate = sr;
-    limiter.setParameters(-0.5f, 50.0f, sampleRate);
+    sampleRate = sanitizeSampleRate(sr);
+    limiter.setParameters(limiterThresholdDb, limiterReleaseMs, sampleRate);
     updateFilters();
 }
 
 void DspEngine::setNumBands(int numBands) {
     std::lock_guard<std::mutex> lock(mutex);
+    if (numBands <= 0) return;
+    if (numBands > kMaxBands) numBands = kMaxBands;
     bandParams.resize(numBands);
     leftFilters.resize(numBands);
     rightFilters.resize(numBands);
@@ -161,53 +228,73 @@ void DspEngine::setNumBands(int numBands) {
         } else if (i == numBands - 1) {
             fType = HIGH_SHELF;
         }
-        bandParams[i] = {fType, i < 10 ? defaultFreqs[i] : 1000.0f * (i + 1), 1.414f, 0.0f, true};
+        float freq = i < 10 ? defaultFreqs[i] : 1000.0f * (i + 1);
+        bandParams[i] = {fType, sanitizeFrequency(freq, sampleRate), 1.414f, 0.0f, true};
     }
     updateFilters();
 }
 
 void DspEngine::setBandParameters(int bandIndex, FilterType type, float freq, float q, float gainDb, bool enabled) {
     std::lock_guard<std::mutex> lock(mutex);
-    if (bandIndex >= 0 && bandIndex < bandParams.size()) {
-        bandParams[bandIndex] = {type, freq, q, gainDb, enabled};
-        leftFilters[bandIndex].setParameters(type, freq, q, enabled ? gainDb : 0.0f, sampleRate);
-        rightFilters[bandIndex].setParameters(type, freq, q, enabled ? gainDb : 0.0f, sampleRate);
+    if (bandIndex >= 0 && bandIndex < static_cast<int>(bandParams.size()) &&
+        static_cast<size_t>(bandIndex) < leftFilters.size() &&
+        static_cast<size_t>(bandIndex) < rightFilters.size()) {
+        const FilterType safeType = sanitizeFilterType(type);
+        const float safeFreq = sanitizeFrequency(freq, sampleRate);
+        const float safeQ = sanitizeQ(q);
+        const float safeGain = sanitizeGain(gainDb);
+        bandParams[bandIndex] = {safeType, safeFreq, safeQ, safeGain, enabled};
+        const float appliedGain = enabled ? safeGain : 0.0f;
+        leftFilters[bandIndex].setParameters(safeType, safeFreq, safeQ, appliedGain, sampleRate);
+        rightFilters[bandIndex].setParameters(safeType, safeFreq, safeQ, appliedGain, sampleRate);
     }
 }
 
 void DspEngine::setBandFreq(int bandIndex, float freq) {
     std::lock_guard<std::mutex> lock(mutex);
-    if (bandIndex >= 0 && bandIndex < bandParams.size()) {
-        bandParams[bandIndex].frequency = freq;
+    if (bandIndex >= 0 && bandIndex < static_cast<int>(bandParams.size()) &&
+        static_cast<size_t>(bandIndex) < leftFilters.size() &&
+        static_cast<size_t>(bandIndex) < rightFilters.size()) {
+        float safeFreq = sanitizeFrequency(freq, sampleRate);
+        bandParams[bandIndex].frequency = safeFreq;
         auto& p = bandParams[bandIndex];
-        leftFilters[bandIndex].setParameters(p.type, p.frequency, p.q, p.enabled ? p.gainDb : 0.0f, sampleRate);
-        rightFilters[bandIndex].setParameters(p.type, p.frequency, p.q, p.enabled ? p.gainDb : 0.0f, sampleRate);
+        const float appliedGain = p.enabled ? p.gainDb : 0.0f;
+        leftFilters[bandIndex].setParameters(p.type, safeFreq, p.q, appliedGain, sampleRate);
+        rightFilters[bandIndex].setParameters(p.type, safeFreq, p.q, appliedGain, sampleRate);
     }
 }
 
 void DspEngine::setBandGain(int bandIndex, float gainDb) {
     std::lock_guard<std::mutex> lock(mutex);
-    if (bandIndex >= 0 && bandIndex < bandParams.size()) {
-        bandParams[bandIndex].gainDb = gainDb;
+    if (bandIndex >= 0 && bandIndex < static_cast<int>(bandParams.size()) &&
+        static_cast<size_t>(bandIndex) < leftFilters.size() &&
+        static_cast<size_t>(bandIndex) < rightFilters.size()) {
+        float safeGain = sanitizeGain(gainDb);
+        bandParams[bandIndex].gainDb = safeGain;
         auto& p = bandParams[bandIndex];
-        leftFilters[bandIndex].setParameters(p.type, p.frequency, p.q, p.enabled ? p.gainDb : 0.0f, sampleRate);
-        rightFilters[bandIndex].setParameters(p.type, p.frequency, p.q, p.enabled ? p.gainDb : 0.0f, sampleRate);
+        const float appliedGain = p.enabled ? safeGain : 0.0f;
+        leftFilters[bandIndex].setParameters(p.type, p.frequency, p.q, appliedGain, sampleRate);
+        rightFilters[bandIndex].setParameters(p.type, p.frequency, p.q, appliedGain, sampleRate);
     }
 }
 
 void DspEngine::setBandQ(int bandIndex, float q) {
     std::lock_guard<std::mutex> lock(mutex);
-    if (bandIndex >= 0 && bandIndex < bandParams.size()) {
-        bandParams[bandIndex].q = q;
+    if (bandIndex >= 0 && bandIndex < static_cast<int>(bandParams.size()) &&
+        static_cast<size_t>(bandIndex) < leftFilters.size() &&
+        static_cast<size_t>(bandIndex) < rightFilters.size()) {
+        float safeQ = sanitizeQ(q);
+        bandParams[bandIndex].q = safeQ;
         auto& p = bandParams[bandIndex];
-        leftFilters[bandIndex].setParameters(p.type, p.frequency, p.q, p.enabled ? p.gainDb : 0.0f, sampleRate);
-        rightFilters[bandIndex].setParameters(p.type, p.frequency, p.q, p.enabled ? p.gainDb : 0.0f, sampleRate);
+        const float appliedGain = p.enabled ? p.gainDb : 0.0f;
+        leftFilters[bandIndex].setParameters(p.type, p.frequency, safeQ, appliedGain, sampleRate);
+        rightFilters[bandIndex].setParameters(p.type, p.frequency, safeQ, appliedGain, sampleRate);
     }
 }
 
 float DspEngine::getBandFreq(int bandIndex) const {
     std::lock_guard<std::mutex> const_lock(const_cast<std::mutex&>(mutex));
-    if (bandIndex >= 0 && bandIndex < bandParams.size()) {
+    if (bandIndex >= 0 && bandIndex < static_cast<int>(bandParams.size())) {
         return bandParams[bandIndex].frequency;
     }
     return 1000.0f;
@@ -215,7 +302,7 @@ float DspEngine::getBandFreq(int bandIndex) const {
 
 float DspEngine::getBandGain(int bandIndex) const {
     std::lock_guard<std::mutex> const_lock(const_cast<std::mutex&>(mutex));
-    if (bandIndex >= 0 && bandIndex < bandParams.size()) {
+    if (bandIndex >= 0 && bandIndex < static_cast<int>(bandParams.size())) {
         return bandParams[bandIndex].gainDb;
     }
     return 0.0f;
@@ -223,7 +310,7 @@ float DspEngine::getBandGain(int bandIndex) const {
 
 float DspEngine::getBandQ(int bandIndex) const {
     std::lock_guard<std::mutex> const_lock(const_cast<std::mutex&>(mutex));
-    if (bandIndex >= 0 && bandIndex < bandParams.size()) {
+    if (bandIndex >= 0 && bandIndex < static_cast<int>(bandParams.size())) {
         return bandParams[bandIndex].q;
     }
     return 1.414f;
@@ -231,33 +318,39 @@ float DspEngine::getBandQ(int bandIndex) const {
 
 void DspEngine::setPreamp(float gainDb) {
     std::lock_guard<std::mutex> lock(mutex);
+    gainDb = sanitizeGain(gainDb);
     preampMultiplier = powf(10.0f, gainDb / 20.0f);
+    if (!std::isfinite(preampMultiplier)) preampMultiplier = 1.0f;
 }
 
 void DspEngine::setLimiterEnabled(bool enabled) {
-    limiterEnabled = enabled;
+    limiterEnabled.store(enabled);
 }
 
 void DspEngine::setLimiterThreshold(float thresholdDb) {
     std::lock_guard<std::mutex> lock(mutex);
-    limiter.setParameters(thresholdDb, 50.0f, sampleRate);
+    limiterThresholdDb = sanitizeFloat(thresholdDb, -0.5f, -60.0f, 0.0f);
+    limiter.setParameters(limiterThresholdDb, limiterReleaseMs, sampleRate);
 }
 
 void DspEngine::setLimiterRelease(float releaseMs) {
     std::lock_guard<std::mutex> lock(mutex);
-    // keeping threshold current
-    limiter.setParameters(-0.5f, releaseMs, sampleRate);
+    limiterReleaseMs = sanitizeFloat(releaseMs, 50.0f, 0.1f, 5000.0f);
+    limiter.setParameters(limiterThresholdDb, limiterReleaseMs, sampleRate);
 }
 
 float DspEngine::getLimiterGainReductionDb() const {
-    return limiter.getLatestGainReductionDb();
+    float value = limiter.getLatestGainReductionDb();
+    return std::isfinite(value) ? value : 0.0f;
 }
 
 void DspEngine::updateFilters() {
-    for (size_t i = 0; i < bandParams.size(); ++i) {
+    const size_t count = std::min({bandParams.size(), leftFilters.size(), rightFilters.size()});
+    for (size_t i = 0; i < count; ++i) {
         auto& p = bandParams[i];
-        leftFilters[i].setParameters(p.type, p.frequency, p.q, p.enabled ? p.gainDb : 0.0f, sampleRate);
-        rightFilters[i].setParameters(p.type, p.frequency, p.q, p.enabled ? p.gainDb : 0.0f, sampleRate);
+        const float appliedGain = p.enabled ? p.gainDb : 0.0f;
+        leftFilters[i].setParameters(p.type, p.frequency, p.q, appliedGain, sampleRate);
+        rightFilters[i].setParameters(p.type, p.frequency, p.q, appliedGain, sampleRate);
     }
 }
 
@@ -284,9 +377,11 @@ void DspEngine::loadPreset(const std::string& presetName) {
     std::lock_guard<std::mutex> lock(mutex);
     for (const auto& p : presets) {
         if (p.name == presetName) {
-            preampMultiplier = powf(10.0f, p.preampDb / 20.0f);
-            for (size_t i = 0; i < p.bandGains.size() && i < bandParams.size(); ++i) {
-                bandParams[i].gainDb = p.bandGains[i];
+            preampMultiplier = powf(10.0f, sanitizeGain(p.preampDb) / 20.0f);
+            if (!std::isfinite(preampMultiplier)) preampMultiplier = 1.0f;
+            const size_t count = std::min({p.bandGains.size(), bandParams.size(), leftFilters.size(), rightFilters.size()});
+            for (size_t i = 0; i < count; ++i) {
+                bandParams[i].gainDb = sanitizeGain(p.bandGains[i]);
                 bandParams[i].enabled = true;
             }
             updateFilters();
@@ -296,23 +391,29 @@ void DspEngine::loadPreset(const std::string& presetName) {
 }
 
 void DspEngine::processBuffer(float* leftChannel, float* rightChannel, int numFrames) {
+    if (!leftChannel || !rightChannel || numFrames <= 0) return;
     std::lock_guard<std::mutex> lock(mutex);
     for (int i = 0; i < numFrames; ++i) {
-        float l = leftChannel[i] * preampMultiplier;
-        float r = rightChannel[i] * preampMultiplier;
+        float l = leftChannel[i];
+        float r = rightChannel[i];
+        if (!std::isfinite(l)) l = 0.0f;
+        if (!std::isfinite(r)) r = 0.0f;
+        l *= preampMultiplier;
+        r *= preampMultiplier;
 
-        for (size_t b = 0; b < leftFilters.size(); ++b) {
+        const size_t count = std::min({leftFilters.size(), rightFilters.size(), bandParams.size()});
+        for (size_t b = 0; b < count; ++b) {
             if (bandParams[b].enabled) {
                 l = leftFilters[b].process(l);
                 r = rightFilters[b].process(r);
             }
         }
 
-        leftChannel[i] = l;
-        rightChannel[i] = r;
+        leftChannel[i] = std::isfinite(l) ? l : 0.0f;
+        rightChannel[i] = std::isfinite(r) ? r : 0.0f;
     }
 
-    if (limiterEnabled) {
+    if (limiterEnabled.load()) {
         limiter.process(leftChannel, rightChannel, numFrames);
     }
 }

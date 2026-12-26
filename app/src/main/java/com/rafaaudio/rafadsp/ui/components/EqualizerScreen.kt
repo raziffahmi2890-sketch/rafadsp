@@ -33,6 +33,17 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
+private fun bandFilterType(bandIndex: Int): Int = when (bandIndex) {
+    0 -> 1 // LOW_SHELF
+    4 -> 2 // HIGH_SHELF
+    else -> 0 // PEAK
+}
+
+private fun safeFloat(value: Float, fallback: Float, min: Float, max: Float): Float {
+    if (!value.isFinite()) return fallback
+    return value.coerceIn(min, max)
+}
+
 data class ParametricBandState(
     val id: Int,
     val name: String,
@@ -379,7 +390,7 @@ fun EqualizerScreen(
         freqs.value = newFreqs
         qFactors.value = newQ
         for (i in 0 until 5) {
-            audioEngine.setBand(i, 0, newFreqs[i], newQ[i], newGains[i], true)
+            audioEngine.setBand(i, bandFilterType(i), newFreqs[i], newQ[i], newGains[i], true)
         }
     }
 
@@ -454,7 +465,7 @@ fun EqualizerScreen(
                 Column(horizontalAlignment = Alignment.End) {
                     Text(text = "PREAMP: ${"%.1f".format(preampDb)}dB", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 10.sp)
                     Slider(
-                        value = preampDb,
+                        value = safeFloat(preampDb, 0f, -12f, 12f),
                         onValueChange = { audioEngine.setPreamp(it) },
                         valueRange = -12f..12f,
                         modifier = Modifier.width(85.dp).height(20.dp),
@@ -517,7 +528,7 @@ fun EqualizerScreen(
                                         val updatedGains = gains.value.clone()
                                         updatedGains[i] = (updatedGains[i] + deltaGain).coerceIn(-15f, 15f)
                                         gains.value = updatedGains
-                                        audioEngine.setBand(i, 0, freqs.value[i], qFactors.value[i], updatedGains[i], true)
+                                        audioEngine.setBand(i, bandFilterType(i), freqs.value[i], qFactors.value[i], updatedGains[i], true)
                                     }
                                 }
                             )
@@ -643,12 +654,13 @@ fun EqualizerScreen(
                 ) {
                     Text(text = "Frekuensi: ${freqs.value[selectedBandIndex].toInt()}Hz", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
                     Slider(
-                        value = freqs.value[selectedBandIndex],
+                        value = safeFloat(freqs.value[selectedBandIndex], bands[selectedBandIndex].defaultFreq, 20f, 20000f),
                         onValueChange = { newVal ->
+                            val safeFreq = safeFloat(newVal, freqs.value[selectedBandIndex], 20f, 20000f)
                             val updated = freqs.value.clone()
-                            updated[selectedBandIndex] = newVal
+                            updated[selectedBandIndex] = safeFreq
                             freqs.value = updated
-                            audioEngine.setBand(selectedBandIndex, 0, newVal, qFactors.value[selectedBandIndex], gains.value[selectedBandIndex], true)
+                            audioEngine.setBand(selectedBandIndex, bandFilterType(selectedBandIndex), safeFreq, qFactors.value[selectedBandIndex], gains.value[selectedBandIndex], true)
                         },
                         valueRange = 20f..20000f,
                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(18.dp),
@@ -664,12 +676,13 @@ fun EqualizerScreen(
                 ) {
                     Text(text = "Gain: ${"%.1f".format(gains.value[selectedBandIndex])}dB", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
                     Slider(
-                        value = gains.value[selectedBandIndex],
+                        value = safeFloat(gains.value[selectedBandIndex], 0f, -15f, 15f),
                         onValueChange = { newVal ->
+                            val safeGain = safeFloat(newVal, gains.value[selectedBandIndex], -15f, 15f)
                             val updated = gains.value.clone()
-                            updated[selectedBandIndex] = newVal
+                            updated[selectedBandIndex] = safeGain
                             gains.value = updated
-                            audioEngine.setBand(selectedBandIndex, 0, freqs.value[selectedBandIndex], qFactors.value[selectedBandIndex], newVal, true)
+                            audioEngine.setBand(selectedBandIndex, bandFilterType(selectedBandIndex), freqs.value[selectedBandIndex], qFactors.value[selectedBandIndex], safeGain, true)
                         },
                         valueRange = -15f..15f,
                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(18.dp),
@@ -685,12 +698,13 @@ fun EqualizerScreen(
                 ) {
                     Text(text = "Faktor Q: ${"%.2f".format(qFactors.value[selectedBandIndex])}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
                     Slider(
-                        value = qFactors.value[selectedBandIndex],
+                        value = safeFloat(qFactors.value[selectedBandIndex], bands[selectedBandIndex].defaultQ, 0.5f, 10f),
                         onValueChange = { newVal ->
+                            val safeQ = safeFloat(newVal, qFactors.value[selectedBandIndex], 0.5f, 10f)
                             val updated = qFactors.value.clone()
-                            updated[selectedBandIndex] = newVal
+                            updated[selectedBandIndex] = safeQ
                             qFactors.value = updated
-                            audioEngine.setBand(selectedBandIndex, 0, freqs.value[selectedBandIndex], newVal, gains.value[selectedBandIndex], true)
+                            audioEngine.setBand(selectedBandIndex, bandFilterType(selectedBandIndex), freqs.value[selectedBandIndex], safeQ, gains.value[selectedBandIndex], true)
                         },
                         valueRange = 0.5f..10.0f,
                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(18.dp),
