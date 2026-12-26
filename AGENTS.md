@@ -12,7 +12,7 @@ Equalizer 5-band, Preamp, Limiter, Preset, Bass Enhance, Stereo Width, VU/LUFS/G
 - `app/src/main/java/com/rafaaudio/rafadsp/audio/DspPresets.kt` — definisi preset 5-band global.
 - `app/src/main/java/com/rafaaudio/rafadsp/audio/GlobalAudioService.kt` — foreground service (`specialUse`).
 - `app/src/main/java/com/rafaaudio/rafadsp/audio/GlobalAudioProcessor.kt` — jalur capture opsional (bukan jalur utama DSP global).
-- `app/src/main/java/com/rafaaudio/rafadsp/ui/components/` — layar Compose: `EqualizerScreen`, `LimiterScreen`, `RoutingScreen`, `PresetsScreen`, dll.
+- `app/src/main/java/com/rafaaudio/rafadsp/ui/components/` — layar Compose: `EqualizerScreen` (termasuk perutean output & penguatan DSP), `LimiterScreen`, `PresetsScreen`, dll.
 - `app/src/main/cpp/` — mesin DSP native (`dsp_engine.cpp/.hpp`, `native-lib.cpp`, `CMakeLists.txt`).
 - `app/src/main/AndroidManifest.xml` — izin, deklarasi service, `foregroundServiceType="specialUse"`.
 - `.github/workflows/` — CI build/release dan `opencode-assistant.yml`.
