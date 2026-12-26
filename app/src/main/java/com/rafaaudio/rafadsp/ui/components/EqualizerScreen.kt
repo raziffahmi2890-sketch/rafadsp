@@ -48,6 +48,7 @@ import com.rafaaudio.rafadsp.ui.components.*
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.sin
 
 private const val VU_MIN_DB = -60f
 private const val VU_MAX_DB = 0f
