@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(rafaeq_dsp CXX)
 
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Find or include Oboe if available or set up pure C++ DSP engine and JNI bridge
