@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include "dsp_engine.hpp"
@@ -106,7 +107,7 @@ JNIEXPORT void JNICALL
 Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeSetLimiterEnabled(JNIEnv *env, jobject thiz, jlong handle, jboolean enabled) {
     auto* engine = reinterpret_cast<DspEngine*>(handle);
     if (engine) {
-        engine->setLimiterEnabled(enabled);
+        engine->setLimiterEnabled(enabled == JNI_TRUE);
     }
 }
 
@@ -126,6 +127,14 @@ Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeSetLimiterRelease(JNIEnv 
     }
 }
 
+JNIEXPORT void JNICALL
+Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeSetLimiterCeiling(JNIEnv *env, jobject thiz, jlong handle, jfloat ceilingDb) {
+    auto* engine = reinterpret_cast<DspEngine*>(handle);
+    if (engine) {
+        engine->setLimiterCeiling(ceilingDb);
+    }
+}
+
 JNIEXPORT jfloat JNICALL
 Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeGetLimiterGainReductionDb(JNIEnv *env, jobject thiz, jlong handle) {
     auto* engine = reinterpret_cast<DspEngine*>(handle);
@@ -135,18 +144,49 @@ Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeGetLimiterGainReductionDb
     return 0.0f;
 }
 
+JNIEXPORT jfloat JNICALL
+Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeGetOutputLevelLeftDb(JNIEnv *env, jobject thiz, jlong handle) {
+    auto* engine = reinterpret_cast<DspEngine*>(handle);
+    if (engine) {
+        return engine->getOutputLevelLeftDb();
+    }
+    return -120.0f;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeGetOutputLevelRightDb(JNIEnv *env, jobject thiz, jlong handle) {
+    auto* engine = reinterpret_cast<DspEngine*>(handle);
+    if (engine) {
+        return engine->getOutputLevelRightDb();
+    }
+    return -120.0f;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeGetOutputLevelLufsDb(JNIEnv *env, jobject thiz, jlong handle) {
+    auto* engine = reinterpret_cast<DspEngine*>(handle);
+    if (engine) {
+        return engine->getOutputLevelLufsDb();
+    }
+    return -120.0f;
+}
+
 JNIEXPORT jobjectArray JNICALL
 Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeGetAvailablePresets(JNIEnv *env, jobject thiz, jlong handle) {
     auto* engine = reinterpret_cast<DspEngine*>(handle);
     if (!engine) return nullptr;
 
-    std::vector<std::string> presets = engine->getAvailablePresets();
+    const std::vector<std::string> presets = engine->getAvailablePresets();
     jclass stringClass = env->FindClass("java/lang/String");
-    jobjectArray result = env->NewObjectArray(presets.size(), stringClass, env->NewStringUTF(""));
+    if (!stringClass) return nullptr;
+    jstring empty = env->NewStringUTF("");
+    jobjectArray result = env->NewObjectArray(static_cast<jsize>(presets.size()), stringClass, empty);
+    env->DeleteLocalRef(empty);
+    if (!result) return nullptr;
 
     for (size_t i = 0; i < presets.size(); ++i) {
         jstring str = env->NewStringUTF(presets[i].c_str());
-        env->SetObjectArrayElement(result, i, str);
+        env->SetObjectArrayElement(result, static_cast<jsize>(i), str);
         env->DeleteLocalRef(str);
     }
     return result;
@@ -167,14 +207,23 @@ Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeLoadPreset(JNIEnv *env, j
 JNIEXPORT void JNICALL
 Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeProcessBuffer(JNIEnv *env, jobject thiz, jlong handle, jfloatArray left, jfloatArray right, jint numFrames) {
     auto* engine = reinterpret_cast<DspEngine*>(handle);
-    if (!engine) return;
+    if (!engine || !left || !right || numFrames <= 0) return;
+
+    const jsize leftLength = env->GetArrayLength(left);
+    const jsize rightLength = env->GetArrayLength(right);
+    const jint frames = std::min(numFrames, std::min(leftLength, rightLength));
+    if (frames <= 0) return;
 
     jfloat* lPtr = env->GetFloatArrayElements(left, nullptr);
     jfloat* rPtr = env->GetFloatArrayElements(right, nullptr);
 
     if (lPtr && rPtr) {
-        engine->processBuffer(lPtr, rPtr, numFrames);
+        engine->processBuffer(lPtr, rPtr, frames);
+    }
+    if (lPtr) {
         env->ReleaseFloatArrayElements(left, lPtr, 0);
+    }
+    if (rPtr) {
         env->ReleaseFloatArrayElements(right, rPtr, 0);
     }
 }

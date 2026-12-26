@@ -28,7 +28,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rafaaudio.rafadsp.audio.AudioEngineManager
-import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -328,6 +327,7 @@ fun EqualizerScreen(
 ) {
     val presets = audioEngine.availablePresets
     val currentPreset by audioEngine.currentPreset.collectAsState()
+    val presetRevision by audioEngine.presetRevision.collectAsState()
     val preampDb by audioEngine.preampDb.collectAsState()
     val isInspection = LocalInspectionMode.current
 
@@ -341,29 +341,32 @@ fun EqualizerScreen(
         )
     }
 
-    var freqs = remember { mutableStateOf(FloatArray(5) { bands[it].defaultFreq }) }
-    var gains = remember { mutableStateOf(FloatArray(5) { bands[it].defaultGain }) }
-    var qFactors = remember { mutableStateOf(FloatArray(5) { bands[it].defaultQ }) }
+    var freqs = remember {
+        mutableStateOf(FloatArray(5) { audioEngine.getBandFreq(it).takeIf { f -> f > 0f } ?: bands[it].defaultFreq })
+    }
+    var gains = remember {
+        mutableStateOf(FloatArray(5) { audioEngine.getBandGain(it) })
+    }
+    var qFactors = remember {
+        mutableStateOf(FloatArray(5) { audioEngine.getBandQ(it).takeIf { q -> q > 0f } ?: bands[it].defaultQ })
+    }
 
     var selectedBandIndex by remember { mutableStateOf(0) }
     var draggedNodeIndex by remember { mutableStateOf<Int?>(null) }
 
-    var leftVuLevel by remember { mutableStateOf(-12f) }
-    var rightVuLevel by remember { mutableStateOf(-15f) }
-    var lufsLevel by remember { mutableStateOf(-14.2f) }
+    val meterLeft by audioEngine.levelLeftDb.collectAsState()
+    val meterRight by audioEngine.levelRightDb.collectAsState()
+    val meterLufs by audioEngine.levelLufsDb.collectAsState()
+    val leftVuLevel = if (isInspection) -12f else meterLeft.coerceIn(-20f, 3f)
+    val rightVuLevel = if (isInspection) -15f else meterRight.coerceIn(-20f, 3f)
+    val lufsLevel = if (isInspection) -14.2f else meterLufs
 
-    if (!isInspection) {
-        LaunchedEffect(Unit) {
-            while (true) {
-                delay(80)
-                leftVuLevel = (-20f + (Math.random() * 23f).toFloat()).coerceIn(-20f, 3f)
-                rightVuLevel = (-22f + (Math.random() * 24f).toFloat()).coerceIn(-20f, 3f)
-                lufsLevel = (-16f + (Math.random() * 4f).toFloat()).coerceIn(-24f, -6f)
-            }
+    val bandTypes = remember { intArrayOf(1, 0, 0, 0, 2) } // LOW_SHELF, PEAK, PEAK, PEAK, HIGH_SHELF
+
+    LaunchedEffect(currentPreset, presetRevision) {
+        if (!isInspection && !audioEngine.shouldApplyPresetInEqualizer(presetRevision)) {
+            return@LaunchedEffect
         }
-    }
-
-    LaunchedEffect(currentPreset) {
         val newGains = FloatArray(5) { 0f }
         val newFreqs = FloatArray(5) { bands[it].defaultFreq }
         val newQ = FloatArray(5) { bands[it].defaultQ }
@@ -379,7 +382,7 @@ fun EqualizerScreen(
         freqs.value = newFreqs
         qFactors.value = newQ
         for (i in 0 until 5) {
-            audioEngine.setBand(i, 0, newFreqs[i], newQ[i], newGains[i], true)
+            audioEngine.setBand(i, bandTypes[i], newFreqs[i], newQ[i], newGains[i], true)
         }
     }
 
@@ -409,7 +412,7 @@ fun EqualizerScreen(
                 Column {
                     Text(text = "OUTPUT UTAMA", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 10.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
-                        Text(text = "%.1f".format(lufsLevel), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFF00E5FF))
+                        Text(text = if (lufsLevel > -100f) "%.1f".format(lufsLevel) else "--", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFF00E5FF))
                         Text(text = "LUFS", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8A94A6), fontSize = 10.sp, modifier = Modifier.padding(bottom = 2.dp))
                     }
                 }
@@ -517,7 +520,7 @@ fun EqualizerScreen(
                                         val updatedGains = gains.value.clone()
                                         updatedGains[i] = (updatedGains[i] + deltaGain).coerceIn(-15f, 15f)
                                         gains.value = updatedGains
-                                        audioEngine.setBand(i, 0, freqs.value[i], qFactors.value[i], updatedGains[i], true)
+                                        audioEngine.setBand(i, bandTypes[i], freqs.value[i], qFactors.value[i], updatedGains[i], true)
                                     }
                                 }
                             )
@@ -648,7 +651,7 @@ fun EqualizerScreen(
                             val updated = freqs.value.clone()
                             updated[selectedBandIndex] = newVal
                             freqs.value = updated
-                            audioEngine.setBand(selectedBandIndex, 0, newVal, qFactors.value[selectedBandIndex], gains.value[selectedBandIndex], true)
+                            audioEngine.setBand(selectedBandIndex, bandTypes[selectedBandIndex], newVal, qFactors.value[selectedBandIndex], gains.value[selectedBandIndex], true)
                         },
                         valueRange = 20f..20000f,
                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(18.dp),
@@ -669,7 +672,7 @@ fun EqualizerScreen(
                             val updated = gains.value.clone()
                             updated[selectedBandIndex] = newVal
                             gains.value = updated
-                            audioEngine.setBand(selectedBandIndex, 0, freqs.value[selectedBandIndex], qFactors.value[selectedBandIndex], newVal, true)
+                            audioEngine.setBand(selectedBandIndex, bandTypes[selectedBandIndex], freqs.value[selectedBandIndex], qFactors.value[selectedBandIndex], newVal, true)
                         },
                         valueRange = -15f..15f,
                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(18.dp),
@@ -690,7 +693,7 @@ fun EqualizerScreen(
                             val updated = qFactors.value.clone()
                             updated[selectedBandIndex] = newVal
                             qFactors.value = updated
-                            audioEngine.setBand(selectedBandIndex, 0, freqs.value[selectedBandIndex], newVal, gains.value[selectedBandIndex], true)
+                            audioEngine.setBand(selectedBandIndex, bandTypes[selectedBandIndex], freqs.value[selectedBandIndex], newVal, gains.value[selectedBandIndex], true)
                         },
                         valueRange = 0.5f..10.0f,
                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(18.dp),
