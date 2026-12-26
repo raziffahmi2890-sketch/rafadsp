@@ -84,6 +84,7 @@ class AudioEngineManager(
     val leftLevelDb: StateFlow<Float> = GlobalAudioEffectManager.leftLevelDb
     val rightLevelDb: StateFlow<Float> = GlobalAudioEffectManager.rightLevelDb
     val lufsLevel: StateFlow<Float> = GlobalAudioEffectManager.lufsLevel
+    val spectrumBars: StateFlow<List<Float>> = GlobalAudioEffectManager.spectrumBars
 
     private val _currentPreset = MutableStateFlow("Flat")
     val currentPreset: StateFlow<String> = _currentPreset.asStateFlow()

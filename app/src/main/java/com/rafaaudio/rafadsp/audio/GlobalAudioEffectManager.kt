@@ -20,7 +20,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * GlobalAudioEffectManager (Thread-Safe Singleton)
@@ -37,6 +39,7 @@ object GlobalAudioEffectManager {
     private const val TAG = "GlobalAudioEffectMgr"
     const val GLOBAL_AUDIO_SESSION_ID = 0
     const val BAND_COUNT = 5
+    const val SPECTRUM_BAR_COUNT = 40
 
     val defaultBandFreqs: List<Float> = listOf(60f, 250f, 1000f, 4000f, 12000f)
     private val defaultBandQs: List<Float> = listOf(1.4f, 1.4f, 1.4f, 1.4f, 1.4f)
@@ -102,6 +105,10 @@ object GlobalAudioEffectManager {
     // API DynamicsProcessing tidak menyediakan nilai gain reduction secara langsung.
     private val _gainReductionDb = MutableStateFlow(0f)
     val gainReductionDb: StateFlow<Float> = _gainReductionDb.asStateFlow()
+
+    // Spektrum FFT nyata dari Visualizer Session 0 untuk visualizer real-time.
+    private val _spectrumBars = MutableStateFlow<List<Float>>(emptyList())
+    val spectrumBars: StateFlow<List<Float>> = _spectrumBars.asStateFlow()
 
     // ----- Efek aktif -----
     @Volatile
@@ -441,26 +448,88 @@ object GlobalAudioEffectManager {
     private fun startMeteringLocked() {
         stopMeteringLocked()
         _meterAvailable.value = false
+        _spectrumBars.value = emptyList()
         val generation = ++meterGeneration
+
+        // Pilih ukuran capture FFT yang aman sesuai rentang perangkat (128..1024, pangkat dua).
+        val captureSize = try {
+            val range = Visualizer.getCaptureSizeRange()
+            val maxSize = range.getOrNull(1) ?: 1024
+            when {
+                maxSize >= 1024 -> 1024
+                maxSize >= 512 -> 512
+                maxSize >= 256 -> 256
+                else -> 128
+            }
+        } catch (_: Throwable) {
+            1024
+        }
+        val captureRate = try {
+            Visualizer.getMaxCaptureRate().coerceAtLeast(1000)
+        } catch (_: Throwable) {
+            10000
+        }
 
         // Coroutine dikelola penuh oleh thread metering: hanya coroutine ini yang
         // membuat, memakai, dan melepaskan Visualizer (mencegah double release).
         val job = meterScope.launch(start = CoroutineStart.LAZY) {
             var vis: Visualizer? = null
+            val smoothedBars = FloatArray(SPECTRUM_BAR_COUNT)
             try {
                 vis = Visualizer(GLOBAL_AUDIO_SESSION_ID)
+                try {
+                    vis.setCaptureSize(captureSize)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Visualizer setCaptureSize gagal: ${t.message}")
+                }
                 val modeResult = vis.setMeasurementMode(Visualizer.MEASUREMENT_MODE_PEAK_RMS)
                 if (modeResult != Visualizer.SUCCESS) {
                     Log.w(TAG, "Visualizer setMeasurementMode gagal: $modeResult")
                     return@launch
                 }
+
+                val captureListener = object : Visualizer.OnDataCaptureListener {
+                    override fun onWaveFormDataCapture(
+                        visualizer: Visualizer?,
+                        waveform: ByteArray?,
+                        samplingRate: Int
+                    ) = Unit
+
+                    override fun onFftDataCapture(
+                        visualizer: Visualizer?,
+                        fft: ByteArray?,
+                        samplingRate: Int
+                    ) {
+                        if (meterGeneration != generation) return
+                        val data = fft ?: return
+                        if (data.isEmpty() || samplingRate <= 0) return
+                        try {
+                            val out = FloatArray(SPECTRUM_BAR_COUNT)
+                            computeSpectrumBars(data, samplingRate, smoothedBars, out)
+                            if (meterGeneration == generation) {
+                                _spectrumBars.value = out.toList()
+                            }
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
+                val captureStatus = try {
+                    vis.setDataCaptureListener(captureListener, captureRate, false, true)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Visualizer setDataCaptureListener gagal: ${t.message}")
+                    -1
+                }
+                if (captureStatus != Visualizer.SUCCESS) {
+                    Log.w(TAG, "Visualizer FFT capture tidak aktif: $captureStatus")
+                }
+
+                activeVisualizer = vis
                 vis.setEnabled(true)
                 if (!vis.getEnabled()) {
                     Log.w(TAG, "Visualizer tidak dapat diaktifkan")
                     return@launch
                 }
 
-                activeVisualizer = vis
                 if (meterGeneration == generation) {
                     _meterAvailable.value = true
                 }
@@ -502,6 +571,7 @@ object GlobalAudioEffectManager {
             } catch (t: Throwable) {
                 Log.w(TAG, "Visualizer global tidak dapat digunakan: ${t.message}")
             } finally {
+                try { vis?.setDataCaptureListener(null, captureRate, false, false) } catch (_: Throwable) {}
                 try { vis?.setEnabled(false) } catch (_: Throwable) {}
                 try { vis?.release() } catch (_: Throwable) {}
                 if (activeVisualizer === vis) activeVisualizer = null
@@ -511,11 +581,54 @@ object GlobalAudioEffectManager {
                     _rightLevelDb.value = -96f
                     _lufsLevel.value = -96f
                     _gainReductionDb.value = 0f
+                    _spectrumBars.value = emptyList()
                 }
             }
         }
         meterJob = job
         job.start()
+    }
+
+    /**
+     * Mengubah FFT 8-bit dari Visualizer (rentang 0..255) menjadi bar spektrum
+     * berjarak logaritmik 40 Hz..16 kHz. Nilai selalu berasal dari audio nyata;
+     * tidak ada simulasi/acak. Attack cepat dan decay lambat agar stabil dibaca.
+     */
+    private fun computeSpectrumBars(
+        fft: ByteArray,
+        samplingRate: Int,
+        smoothed: FloatArray,
+        out: FloatArray
+    ) {
+        val binCount = fft.size
+        if (binCount <= 1) return
+        val nyquist = samplingRate.coerceAtLeast(8000) / 2f
+        val minFreq = 40f
+        val maxFreq = minOf(nyquist, 16000f).coerceAtLeast(minFreq * 2f)
+        val logRange = maxFreq / minFreq
+
+        for (i in 0 until SPECTRUM_BAR_COUNT) {
+            val f0 = minFreq * logRange.pow(i.toFloat() / SPECTRUM_BAR_COUNT)
+            val f1 = minFreq * logRange.pow((i + 1).toFloat() / SPECTRUM_BAR_COUNT)
+            val b0 = ((f0 / nyquist) * binCount).toInt().coerceIn(1, binCount - 1)
+            val b1 = ((f1 / nyquist) * binCount).toInt().coerceIn(b0, binCount - 1)
+
+            var peak = 0f
+            for (b in b0..b1) {
+                val magnitude = (fft[b].toInt() and 0xFF) / 255f
+                if (magnitude > peak) peak = magnitude
+            }
+            // Pemetaan akar agar bar frekuensi rendah/tengah tetap terbaca.
+            val target = sqrt(peak).coerceIn(0f, 1f)
+            val previous = smoothed[i]
+            val next = if (target > previous) {
+                previous + (target - previous) * 0.55f
+            } else {
+                previous * 0.80f
+            }
+            smoothed[i] = if (next < 0.002f) 0f else next
+            out[i] = smoothed[i]
+        }
     }
 
     private fun stopMeteringLocked() {
@@ -529,6 +642,7 @@ object GlobalAudioEffectManager {
         _rightLevelDb.value = -96f
         _lufsLevel.value = -96f
         _gainReductionDb.value = 0f
+        _spectrumBars.value = emptyList()
     }
 
     // =====================================================================
