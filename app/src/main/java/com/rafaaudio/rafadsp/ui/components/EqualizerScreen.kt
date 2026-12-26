@@ -329,7 +329,14 @@ fun EqualizerScreen(
     val presets = audioEngine.availablePresets
     val currentPreset by audioEngine.currentPreset.collectAsState()
     val preampDb by audioEngine.preampDb.collectAsState()
-    val isInspection = LocalInspectionMode.current
+    val freqs by audioEngine.bandFreqs.collectAsState()
+    val gains by audioEngine.bandGains.collectAsState()
+    val qFactors by audioEngine.bandQs.collectAsState()
+
+    val leftVuLevel by audioEngine.leftLevelDb.collectAsState()
+    val rightVuLevel by audioEngine.rightLevelDb.collectAsState()
+    val lufsLevel by audioEngine.lufsLevel.collectAsState()
+    val meterAvailable by audioEngine.meterAvailable.collectAsState()
 
     val bands = remember {
         listOf(
@@ -341,47 +348,8 @@ fun EqualizerScreen(
         )
     }
 
-    var freqs = remember { mutableStateOf(FloatArray(5) { bands[it].defaultFreq }) }
-    var gains = remember { mutableStateOf(FloatArray(5) { bands[it].defaultGain }) }
-    var qFactors = remember { mutableStateOf(FloatArray(5) { bands[it].defaultQ }) }
-
     var selectedBandIndex by remember { mutableStateOf(0) }
     var draggedNodeIndex by remember { mutableStateOf<Int?>(null) }
-
-    var leftVuLevel by remember { mutableStateOf(-12f) }
-    var rightVuLevel by remember { mutableStateOf(-15f) }
-    var lufsLevel by remember { mutableStateOf(-14.2f) }
-
-    if (!isInspection) {
-        LaunchedEffect(Unit) {
-            while (true) {
-                delay(80)
-                leftVuLevel = (-20f + (Math.random() * 23f).toFloat()).coerceIn(-20f, 3f)
-                rightVuLevel = (-22f + (Math.random() * 24f).toFloat()).coerceIn(-20f, 3f)
-                lufsLevel = (-16f + (Math.random() * 4f).toFloat()).coerceIn(-24f, -6f)
-            }
-        }
-    }
-
-    LaunchedEffect(currentPreset) {
-        val newGains = FloatArray(5) { 0f }
-        val newFreqs = FloatArray(5) { bands[it].defaultFreq }
-        val newQ = FloatArray(5) { bands[it].defaultQ }
-        when (currentPreset) {
-            "Bass Boost" -> { newGains[0] = 6.0f; newGains[1] = 4.0f; newGains[2] = 1.0f }
-            "Electronic / Horeg" -> { newGains[0] = 8.0f; newGains[1] = 5.5f; newGains[2] = 2.0f; newGains[3] = 4.5f; newGains[4] = 7.0f }
-            "Rock / Pop" -> { newGains[0] = 5.0f; newGains[1] = 2.5f; newGains[2] = 0.0f; newGains[3] = 3.5f; newGains[4] = 6.0f }
-            "Vocal / Acoustic" -> { newGains[0] = -1.0f; newGains[1] = 2.0f; newGains[2] = 5.0f; newGains[3] = 3.5f; newGains[4] = 1.0f }
-            "Classical" -> { newGains[0] = 3.0f; newGains[1] = 1.5f; newGains[2] = 0.0f; newGains[3] = 2.0f; newGains[4] = 3.5f }
-            else -> {}
-        }
-        gains.value = newGains
-        freqs.value = newFreqs
-        qFactors.value = newQ
-        for (i in 0 until 5) {
-            audioEngine.setBand(i, 0, newFreqs[i], newQ[i], newGains[i], true)
-        }
-    }
 
     val verticalScrollState = rememberScrollState()
 
@@ -409,7 +377,12 @@ fun EqualizerScreen(
                 Column {
                     Text(text = "OUTPUT UTAMA", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 10.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
-                        Text(text = "%.1f".format(lufsLevel), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFF00E5FF))
+                        Text(
+                            text = if (meterAvailable) "%.1f".format(lufsLevel) else "--",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF00E5FF)
+                        )
                         Text(text = "LUFS", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8A94A6), fontSize = 10.sp, modifier = Modifier.padding(bottom = 2.dp))
                     }
                 }
@@ -483,14 +456,6 @@ fun EqualizerScreen(
                     .fillMaxSize()
                     .padding(6.dp)
             ) {
-                val infiniteTransition = rememberInfiniteTransition(label = "EqSpectrumAnim")
-                val phaseAnim = infiniteTransition.animateFloat(
-                    initialValue = 0f,
-                    targetValue = 6.28f,
-                    animationSpec = infiniteRepeatable(animation = tween(2500, easing = LinearEasing)),
-                    label = "eqPhase"
-                )
-
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
@@ -499,9 +464,10 @@ fun EqualizerScreen(
                                 onDragStart = { offset ->
                                     val w = size.width.toFloat()
                                     val h = size.height.toFloat()
+                                    val currentGains = audioEngine.bandGains.value
                                     for (i in 0 until 5) {
                                         val x = w * (i + 1) / 6f
-                                        val y = h / 2f - (gains.value[i] / 15f) * (h * 0.4f)
+                                        val y = h / 2f - ((currentGains.getOrElse(i) { 0f } / 15f) * (h * 0.4f))
                                         if (abs(offset.x - x) < 50f && abs(offset.y - y) < 50f) {
                                             draggedNodeIndex = i
                                             selectedBandIndex = i
@@ -511,13 +477,12 @@ fun EqualizerScreen(
                                 },
                                 onDragEnd = { draggedNodeIndex = null },
                                 onDragCancel = { draggedNodeIndex = null },
-                                onDrag = { change, dragAmount ->
+                                onDrag = { _, dragAmount ->
                                     draggedNodeIndex?.let { i ->
                                         val deltaGain = -dragAmount.y * 0.08f
-                                        val updatedGains = gains.value.clone()
-                                        updatedGains[i] = (updatedGains[i] + deltaGain).coerceIn(-15f, 15f)
-                                        gains.value = updatedGains
-                                        audioEngine.setBand(i, 0, freqs.value[i], qFactors.value[i], updatedGains[i], true)
+                                        val current = audioEngine.bandGains.value.getOrElse(i) { 0f }
+                                        val newGain = (current + deltaGain).coerceIn(-15f, 15f)
+                                        audioEngine.setBandGain(i, newGain)
                                     }
                                 }
                             )
@@ -531,14 +496,15 @@ fun EqualizerScreen(
                         drawLine(Color(0xFF1E2330), Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
                     }
 
+                    // Bar dekoratif yang mengikuti nilai gain band sebenarnya (bukan animasi acak).
                     val barCount = 40
                     val barWidth = w / barCount
                     for (i in 0 until barCount) {
-                        val noise = sin(phaseAnim.value + i * 0.25f)
-                        val bandImpact = abs(gains.value[(i % 5)]) / 15f
-                        val barH = h * (0.15f + 0.25f * abs(noise) + 0.15f * bandImpact)
+                        val bandIndex = (i * 5) / barCount
+                        val bandImpact = abs(gains.getOrElse(bandIndex) { 0f }) / 15f
+                        val barH = h * (0.08f + 0.22f * bandImpact)
                         drawRect(
-                            color = bands[i % 5].color.copy(alpha = 0.12f),
+                            color = bands[bandIndex].color.copy(alpha = 0.12f),
                             topLeft = Offset(i * barWidth + 1f, h - barH),
                             size = Size(barWidth - 2f, barH)
                         )
@@ -549,15 +515,12 @@ fun EqualizerScreen(
                     for (px in 0..80) {
                         val x = w * px / 80f
                         var summedGain = 0f
-                        val currentFreqs = freqs.value
-                        val currentGains = gains.value
-                        val currentQs = qFactors.value
 
                         for (i in 0 until 5) {
                             val nodeX = w * (i + 1) / 6f
                             val dist = abs(x - nodeX) / (w / 6f)
-                            val weight = 1.0f / (1.0f + dist * dist * currentQs[i] * 2f)
-                            summedGain += currentGains[i] * weight
+                            val weight = 1.0f / (1.0f + dist * dist * qFactors.getOrElse(i) { 1.4f } * 2f)
+                            summedGain += gains.getOrElse(i) { 0f } * weight
                         }
 
                         val y = h / 2f - (summedGain / 15f) * (h * 0.4f)
@@ -579,7 +542,7 @@ fun EqualizerScreen(
 
                     for (i in 0 until 5) {
                         val x = w * (i + 1) / 6f
-                        val y = h / 2f - (gains.value[i] / 15f) * (h * 0.4f)
+                        val y = h / 2f - (gains.getOrElse(i) { 0f } / 15f) * (h * 0.4f)
                         val isSelected = selectedBandIndex == i
 
                         if (isSelected) {
@@ -628,7 +591,7 @@ fun EqualizerScreen(
                         }
                     }
                     Text(
-                        text = "Gain: ${"%.1f".format(gains.value[selectedBandIndex])}dB",
+                        text = "Gain: ${"%.1f".format(gains.getOrElse(selectedBandIndex) { 0f })}dB",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Bold,
                         color = activeBand.color
@@ -641,14 +604,11 @@ fun EqualizerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(text = "Frekuensi: ${freqs.value[selectedBandIndex].toInt()}Hz", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
+                    Text(text = "Frekuensi: ${freqs.getOrElse(selectedBandIndex) { activeBand.defaultFreq }.toInt()}Hz", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
                     Slider(
-                        value = freqs.value[selectedBandIndex],
+                        value = freqs.getOrElse(selectedBandIndex) { activeBand.defaultFreq },
                         onValueChange = { newVal ->
-                            val updated = freqs.value.clone()
-                            updated[selectedBandIndex] = newVal
-                            freqs.value = updated
-                            audioEngine.setBand(selectedBandIndex, 0, newVal, qFactors.value[selectedBandIndex], gains.value[selectedBandIndex], true)
+                            audioEngine.setBandFreq(selectedBandIndex, newVal)
                         },
                         valueRange = 20f..20000f,
                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(18.dp),
@@ -662,14 +622,11 @@ fun EqualizerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(text = "Gain: ${"%.1f".format(gains.value[selectedBandIndex])}dB", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
+                    Text(text = "Gain: ${"%.1f".format(gains.getOrElse(selectedBandIndex) { 0f })}dB", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
                     Slider(
-                        value = gains.value[selectedBandIndex],
+                        value = gains.getOrElse(selectedBandIndex) { 0f },
                         onValueChange = { newVal ->
-                            val updated = gains.value.clone()
-                            updated[selectedBandIndex] = newVal
-                            gains.value = updated
-                            audioEngine.setBand(selectedBandIndex, 0, freqs.value[selectedBandIndex], qFactors.value[selectedBandIndex], newVal, true)
+                            audioEngine.setBandGain(selectedBandIndex, newVal)
                         },
                         valueRange = -15f..15f,
                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(18.dp),
@@ -683,20 +640,24 @@ fun EqualizerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(text = "Faktor Q: ${"%.2f".format(qFactors.value[selectedBandIndex])}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
+                    Text(text = "Faktor Q: ${"%.2f".format(qFactors.getOrElse(selectedBandIndex) { activeBand.defaultQ })}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
                     Slider(
-                        value = qFactors.value[selectedBandIndex],
+                        value = qFactors.getOrElse(selectedBandIndex) { activeBand.defaultQ },
                         onValueChange = { newVal ->
-                            val updated = qFactors.value.clone()
-                            updated[selectedBandIndex] = newVal
-                            qFactors.value = updated
-                            audioEngine.setBand(selectedBandIndex, 0, freqs.value[selectedBandIndex], newVal, gains.value[selectedBandIndex], true)
+                            audioEngine.setBandQ(selectedBandIndex, newVal)
                         },
                         valueRange = 0.5f..10.0f,
                         modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(18.dp),
                         colors = SliderDefaults.colors(thumbColor = activeBand.color, activeTrackColor = activeBand.color)
                     )
                 }
+
+                Text(
+                    text = "Q & bentuk filter halus disimpan untuk mesin native/UI; efek global Session 0 memakai EQ DynamicsProcessing.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF8A94A6),
+                    fontSize = 9.sp
+                )
             }
         }
 

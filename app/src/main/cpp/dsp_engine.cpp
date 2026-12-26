@@ -134,16 +134,17 @@ void Limiter::process(float* leftChannel, float* rightChannel, int numFrames) {
 }
 
 // DspEngine implementation
-DspEngine::DspEngine() : sampleRate(44100.0f), preampMultiplier(1.0f), limiterEnabled(true) {
+DspEngine::DspEngine() : sampleRate(44100.0f), preampMultiplier(1.0f), limiterEnabled(true),
+                         limiterThresholdDb(-0.5f), limiterReleaseMs(50.0f) {
     setNumBands(10);
-    limiter.setParameters(-0.5f, 50.0f, sampleRate);
+    limiter.setParameters(limiterThresholdDb, limiterReleaseMs, sampleRate);
     initPresets();
 }
 
 void DspEngine::setSampleRate(float sr) {
     std::lock_guard<std::mutex> lock(mutex);
     sampleRate = sr;
-    limiter.setParameters(-0.5f, 50.0f, sampleRate);
+    limiter.setParameters(limiterThresholdDb, limiterReleaseMs, sampleRate);
     updateFilters();
 }
 
@@ -235,18 +236,23 @@ void DspEngine::setPreamp(float gainDb) {
 }
 
 void DspEngine::setLimiterEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(mutex);
     limiterEnabled = enabled;
+    if (!enabled) {
+        limiter.reset();
+    }
 }
 
 void DspEngine::setLimiterThreshold(float thresholdDb) {
     std::lock_guard<std::mutex> lock(mutex);
-    limiter.setParameters(thresholdDb, 50.0f, sampleRate);
+    limiterThresholdDb = thresholdDb;
+    limiter.setParameters(limiterThresholdDb, limiterReleaseMs, sampleRate);
 }
 
 void DspEngine::setLimiterRelease(float releaseMs) {
     std::lock_guard<std::mutex> lock(mutex);
-    // keeping threshold current
-    limiter.setParameters(-0.5f, releaseMs, sampleRate);
+    limiterReleaseMs = releaseMs;
+    limiter.setParameters(limiterThresholdDb, limiterReleaseMs, sampleRate);
 }
 
 float DspEngine::getLimiterGainReductionDb() const {
@@ -314,5 +320,7 @@ void DspEngine::processBuffer(float* leftChannel, float* rightChannel, int numFr
 
     if (limiterEnabled) {
         limiter.process(leftChannel, rightChannel, numFrames);
+    } else {
+        limiter.reset();
     }
 }

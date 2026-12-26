@@ -1,5 +1,9 @@
 package com.rafaaudio.rafadsp.ui.components
 
+import android.content.Context
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -15,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
@@ -24,20 +29,83 @@ import com.rafaaudio.rafadsp.audio.AudioEngineManager
 import com.rafaaudio.rafadsp.audio.GlobalAudioEffectManager
 import com.rafaaudio.rafadsp.audio.GlobalAudioService
 
+private fun audioDeviceTypeLabel(type: Int): String = when (type) {
+    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Speaker Bawaan"
+    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Earpiece"
+    AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headset Kabel"
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Headphone Kabel"
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth A2DP"
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth SCO"
+    AudioDeviceInfo.TYPE_USB_DEVICE -> "USB Audio"
+    AudioDeviceInfo.TYPE_USB_HEADSET -> "USB Headset"
+    AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB Accessory"
+    AudioDeviceInfo.TYPE_HDMI -> "HDMI"
+    AudioDeviceInfo.TYPE_LINE_ANALOG -> "Line Out Analog"
+    AudioDeviceInfo.TYPE_LINE_DIGITAL -> "Line Out Digital"
+    AudioDeviceInfo.TYPE_AUX_LINE -> "Aux Line"
+    AudioDeviceInfo.TYPE_BLE_HEADSET -> "Bluetooth LE Headset"
+    AudioDeviceInfo.TYPE_BLE_SPEAKER -> "Bluetooth LE Speaker"
+    else -> "Perangkat Audio"
+}
+
+private fun audioDeviceIcon(type: Int): ImageVector = when (type) {
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+    AudioDeviceInfo.TYPE_BLE_HEADSET,
+    AudioDeviceInfo.TYPE_BLE_SPEAKER -> Icons.Rounded.BluetoothAudio
+    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+    AudioDeviceInfo.TYPE_USB_HEADSET -> Icons.Rounded.Headphones
+    else -> Icons.Rounded.Speaker
+}
+
 @Composable
 fun RoutingScreen(
     audioEngine: AudioEngineManager,
     modifier: Modifier = Modifier
 ) {
-    var selectedOutput by remember { mutableStateOf("Speaker / Headset Bawaan") }
-    var bassEnhance by remember { mutableStateOf(true) }
-    var surroundSound by remember { mutableStateOf(false) }
+    val bassEnhance by audioEngine.bassEnhanceEnabled.collectAsState()
+    val surroundSound by audioEngine.stereoWidthEnabled.collectAsState()
+    val stereoWidthActive by audioEngine.stereoWidthActive.collectAsState()
 
     val context = LocalContext.current
     val isInspection = LocalInspectionMode.current
 
     val isGlobalRunning by GlobalAudioEffectManager.isRunning.collectAsState()
     val globalError by GlobalAudioEffectManager.lastError.collectAsState()
+
+    // Daftar perangkat output nyata yang terhubung ke sistem (bukan daftar statis).
+    val audioManager = remember(context) {
+        try {
+            context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        } catch (_: Throwable) {
+            null
+        }
+    }
+    var outputDevices by remember { mutableStateOf<List<AudioDeviceInfo>>(emptyList()) }
+
+    DisposableEffect(audioManager, isInspection) {
+        if (audioManager == null || isInspection) {
+            onDispose { }
+        } else {
+            fun refresh() {
+                try {
+                    outputDevices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+                } catch (_: Throwable) {
+                    outputDevices = emptyList()
+                }
+            }
+            val callback = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = refresh()
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = refresh()
+            }
+            audioManager.registerAudioDeviceCallback(callback, null)
+            refresh()
+            onDispose {
+                try { audioManager.unregisterAudioDeviceCallback(callback) } catch (_: Throwable) {}
+            }
+        }
+    }
 
     fun onGlobalToggled() {
         if (isInspection) return
@@ -85,55 +153,62 @@ fun RoutingScreen(
                     fontSize = 14.sp
                 )
 
-                val outputs = listOf(
-                    "Speaker / Headset Bawaan" to Icons.Rounded.Headphones,
-                    "Bluetooth A2DP / TWS" to Icons.Rounded.BluetoothAudio,
-                    "DAC USB Eksternal / Soundcard" to Icons.Rounded.Speaker
-                )
-
-                outputs.forEach { (name, icon) ->
-                    val selected = selectedOutput == name
-                    Surface(
-                        onClick = { selectedOutput = name },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                if (outputDevices.isEmpty()) {
+                    Text(
+                        text = if (isInspection) "Speaker Bawaan" else "Tidak ada perangkat output terdeteksi",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp
+                    )
+                } else {
+                    outputDevices.forEachIndexed { index, device ->
+                        val typeLabel = audioDeviceTypeLabel(device.type)
+                        val productName = device.productName?.toString()?.trim().orEmpty()
+                        val name = if (productName.isNotEmpty() && productName != "unknown") productName else typeLabel
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 13.sp
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = audioDeviceIcon(device.type),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
                                 )
-                                Text(
-                                    text = if (selected) "Aktif" else "Tersedia",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 11.sp
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        text = "$typeLabel • Terhubung",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 11.sp
+                                    )
+                                }
                             }
-                            RadioButton(
-                                selected = selected,
-                                onClick = { selectedOutput = name }
-                            )
                         }
                     }
                 }
+
+                Text(
+                    text = "Daftar di atas dibaca langsung dari AudioManager. Pemilihan output aktif (Bluetooth/USB/Speaker) dikelola oleh sistem Android melalui pengaturan suara perangkat.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp
+                )
             }
         }
 
@@ -163,11 +238,16 @@ fun RoutingScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(text = "Resonansi Sub-Bass Horeg", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text(text = "Meningkatkan sub-harmonik 30Hz - 60Hz untuk sound system lapangan", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                        Text(
+                            text = "Meningkatkan sub-harmonik 30Hz - 60Hz melalui band EQ rendah efek global",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp
+                        )
                     }
                     Switch(
                         checked = bassEnhance,
-                        onCheckedChange = { bassEnhance = it }
+                        onCheckedChange = { audioEngine.setBassEnhance(it) }
                     )
                 }
 
@@ -180,11 +260,21 @@ fun RoutingScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                         Text(text = "Pencitraan Stereo Luas", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        Text(text = "Memperluas lebar panggung suara menggunakan pemrosesan mid-side", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                        Text(
+                            text = when {
+                                !surroundSound -> "Memperluas lebar panggung suara menggunakan Virtualizer global"
+                                !isGlobalRunning -> "Aktif saat Global DSP Out dinyalakan"
+                                stereoWidthActive -> "Virtualizer global aktif pada Session 0"
+                                else -> "Virtualizer tidak didukung pada perangkat ini"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp
+                        )
                     }
                     Switch(
                         checked = surroundSound,
-                        onCheckedChange = { surroundSound = it }
+                        onCheckedChange = { audioEngine.setStereoWidth(it) }
                     )
                 }
             }
@@ -244,7 +334,7 @@ fun RoutingScreen(
                 }
 
                 Text(
-                    text = "Memproses seluruh audio sistem (Spotify, YouTube, Game, Musik) langsung di dalam AudioFlinger tanpa re-recording (0% latensi tambahan & 0% gema/doubling).",
+                    text = "Memproses seluruh audio sistem (Spotify, YouTube, Game, Musik) langsung di dalam AudioFlinger tanpa re-recording (0% latensi tambahan & 0% gema/doubling). State EQ, preamp, limiter, bass, dan stereo width yang Anda atur langsung diterapkan ke Session 0.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFF8A94A6),
                     fontSize = 11.sp

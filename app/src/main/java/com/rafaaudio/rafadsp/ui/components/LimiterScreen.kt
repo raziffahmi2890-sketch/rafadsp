@@ -35,25 +35,15 @@ fun LimiterScreen(
 ) {
     val limiterEnabled by audioEngine.limiterEnabled.collectAsState()
     val thresholdDb by audioEngine.limiterThresholdDb.collectAsState()
+    val ceilingDb by audioEngine.limiterCeilingDb.collectAsState()
     val releaseMs by audioEngine.limiterReleaseMs.collectAsState()
     val gainReductionDb by audioEngine.gainReductionDb.collectAsState()
-    val isInspection = LocalInspectionMode.current
+    val meterAvailable by audioEngine.meterAvailable.collectAsState()
+    val effectiveLimitDb = minOf(thresholdDb, ceilingDb)
 
-    var ceilingDb by remember { mutableStateOf(-0.1f) }
-    var simGainReduction by remember { mutableStateOf(0f) }
-    
     // Interactive draggable marker point input level in dB (-48f to 0f)
     var markerInputDb by remember { mutableStateOf(-12f) }
     var isDraggingMarker by remember { mutableStateOf(false) }
-
-    if (!isInspection) {
-        LaunchedEffect(Unit) {
-            while (true) {
-                delay(60)
-                simGainReduction = if (limiterEnabled) (-6f * Math.random().toFloat()).coerceIn(-12f, 0f) else 0f
-            }
-        }
-    }
 
     val verticalScrollState = rememberScrollState()
 
@@ -182,9 +172,9 @@ fun LimiterScreen(
                         strokeWidth = 1.5.dp.toPx()
                     )
 
-                    // 3. Dashed Yellow Crosshair / Threshold Lines
-                    val thresholdX = dbToX(thresholdDb)
-                    val thresholdY = dbToY(thresholdDb)
+                    // 3. Dashed Yellow Crosshair / Threshold Lines (threshold efektif = min(threshold, ceiling))
+                    val thresholdX = dbToX(effectiveLimitDb)
+                    val thresholdY = dbToY(effectiveLimitDb)
                     val dashedEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
 
                     // Vertical dashed line at threshold
@@ -211,8 +201,8 @@ fun LimiterScreen(
                     for (i in 0..stepCount) {
                         val fraction = i.toFloat() / stepCount
                         val inDb = minDb + fraction * dbRange
-                        // Transfer function: below threshold = 1:1 (outDb = inDb), above threshold = limited at thresholdDb (or ceilingDb)
-                        val outDb = if (inDb <= thresholdDb) inDb else thresholdDb
+                        // Transfer function: below limit = 1:1 (outDb = inDb), above limit = clamped at effective limit
+                        val outDb = if (inDb <= effectiveLimitDb) inDb else effectiveLimitDb
                         val x = dbToX(inDb)
                         val y = dbToY(outDb)
                         if (i == 0) curvePath.moveTo(x, y) else curvePath.lineTo(x, y)
@@ -225,7 +215,7 @@ fun LimiterScreen(
                     )
 
                     // 5. Interactive Draggable Marker Point
-                    val markerOutDb = if (markerInputDb <= thresholdDb) markerInputDb else thresholdDb
+                    val markerOutDb = if (markerInputDb <= effectiveLimitDb) markerInputDb else effectiveLimitDb
                     val markerX = dbToX(markerInputDb)
                     val markerY = dbToY(markerOutDb)
 
@@ -282,7 +272,7 @@ fun LimiterScreen(
                     Text(
                         text = "IN: %.1f dB | OUT: %.1f dB".format(
                             markerInputDb,
-                            if (markerInputDb <= thresholdDb) markerInputDb else thresholdDb
+                            if (markerInputDb <= effectiveLimitDb) markerInputDb else effectiveLimitDb
                         ),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF00E5FF),
@@ -307,9 +297,9 @@ fun LimiterScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(text = "REDUKSI PENGUATAN (GR)", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
+                    Text(text = "REDUKSI PENGUATAN (GR • ESTIMASI)", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
                     Text(
-                        text = "%.2f dB".format(if (isInspection) gainReductionDb else simGainReduction),
+                        text = if (meterAvailable) "%.2f dB".format(gainReductionDb) else "--",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFFF5722),
@@ -325,7 +315,7 @@ fun LimiterScreen(
                         .background(Color(0xFF1E2330)),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    val currentGr = if (isInspection) gainReductionDb else simGainReduction
+                    val currentGr = gainReductionDb
                     val fraction = (kotlin.math.abs(currentGr) / 12f).coerceIn(0f, 1f)
                     Box(
                         modifier = Modifier
@@ -372,7 +362,7 @@ fun LimiterScreen(
                     }
                     Slider(
                         value = ceilingDb,
-                        onValueChange = { ceilingDb = it },
+                        onValueChange = { audioEngine.setLimiterCeiling(it) },
                         valueRange = -6.0f..0.0f,
                         modifier = Modifier.height(20.dp),
                         colors = SliderDefaults.colors(thumbColor = Color(0xFF00E5FF), activeTrackColor = Color(0xFF00E5FF))

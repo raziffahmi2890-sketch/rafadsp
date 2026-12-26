@@ -1,10 +1,15 @@
 package com.rafaaudio.rafadsp
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -19,9 +24,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.rafaaudio.rafadsp.audio.AudioEngineManager
 import com.rafaaudio.rafadsp.ui.components.*
 import com.rafaaudio.rafadsp.ui.theme.RafadspTheme
@@ -33,7 +40,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val isInspection = false
         try {
-            audioEngineManager = AudioEngineManager(isInspectionMode = isInspection)
+            audioEngineManager = AudioEngineManager(
+                isInspectionMode = isInspection,
+                context = applicationContext
+            )
         } catch (t: Throwable) {
             Log.e("MainActivity", "Failed to initialize AudioEngineManager: ${t.message}", t)
             audioEngineManager = AudioEngineManager(isInspectionMode = true)
@@ -46,6 +56,36 @@ class MainActivity : ComponentActivity() {
                 var selectedTab by remember { mutableStateOf(0) }
                 var showCreditsDialog by remember { mutableStateOf(false) }
                 var showMenu by remember { mutableStateOf(false) }
+
+                val permissionContext = LocalContext.current
+                val permissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) { }
+
+                LaunchedEffect(showWelcome) {
+                    if (!showWelcome) {
+                        val needed = buildList {
+                            if (ContextCompat.checkSelfPermission(
+                                    permissionContext,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                add(Manifest.permission.RECORD_AUDIO)
+                            }
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(
+                                    permissionContext,
+                                    Manifest.permission.POST_NOTIFICATIONS
+                                ) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                add(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                        if (needed.isNotEmpty()) {
+                            permissionLauncher.launch(needed.toTypedArray())
+                        }
+                    }
+                }
 
                 if (showWelcome) {
                     WelcomeScreen(

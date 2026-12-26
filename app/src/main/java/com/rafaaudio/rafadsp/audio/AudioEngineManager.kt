@@ -1,13 +1,32 @@
 package com.rafaaudio.rafadsp.audio
 
+import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-class AudioEngineManager(private val isInspectionMode: Boolean = false) {
+class AudioEngineManager(
+    private val isInspectionMode: Boolean = false,
+    context: Context? = null
+) {
     companion object {
         private const val TAG = "AudioEngineManager"
+        private const val PREFS_NAME = "rafadsp_dsp_state"
+
+        private const val KEY_PREAMP = "preamp_db"
+        private const val KEY_GAINS = "band_gains"
+        private const val KEY_FREQS = "band_freqs"
+        private const val KEY_QS = "band_qs"
+        private const val KEY_LIMITER_ENABLED = "limiter_enabled"
+        private const val KEY_LIMITER_THRESHOLD = "limiter_threshold"
+        private const val KEY_LIMITER_CEILING = "limiter_ceiling"
+        private const val KEY_LIMITER_RELEASE = "limiter_release"
+        private const val KEY_BASS_ENHANCE = "bass_enhance"
+        private const val KEY_STEREO_WIDTH = "stereo_width"
+        private const val KEY_PRESET = "current_preset"
+
         private var isLibraryLoaded = false
 
         init {
@@ -32,29 +51,42 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
         null
     }
 
-    private val _preampDb = MutableStateFlow(0f)
-    val preampDb: StateFlow<Float> = _preampDb.asStateFlow()
+    private val prefs: SharedPreferences? = if (!isInspectionMode && context != null) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    } else {
+        null
+    }
 
-    private val _limiterEnabled = MutableStateFlow(true)
-    val limiterEnabled: StateFlow<Boolean> = _limiterEnabled.asStateFlow()
+    // ===== State DSP diteruskan dari GlobalAudioEffectManager (sumber kebenaran tunggal) =====
+    val preampDb: StateFlow<Float> = GlobalAudioEffectManager.preampDb
+    val bandGains: StateFlow<List<Float>> = GlobalAudioEffectManager.bandGains
+    val bandFreqs: StateFlow<List<Float>> = GlobalAudioEffectManager.bandFreqs
+    val bandQs: StateFlow<List<Float>> = GlobalAudioEffectManager.bandQs
 
-    private val _limiterThresholdDb = MutableStateFlow(-0.5f)
-    val limiterThresholdDb: StateFlow<Float> = _limiterThresholdDb.asStateFlow()
+    val limiterEnabled: StateFlow<Boolean> = GlobalAudioEffectManager.limiterEnabled
+    val limiterThresholdDb: StateFlow<Float> = GlobalAudioEffectManager.limiterThresholdDb
+    val limiterCeilingDb: StateFlow<Float> = GlobalAudioEffectManager.limiterCeilingDb
+    val limiterReleaseMs: StateFlow<Float> = GlobalAudioEffectManager.limiterReleaseMs
 
-    private val _limiterReleaseMs = MutableStateFlow(50f)
-    val limiterReleaseMs: StateFlow<Float> = _limiterReleaseMs.asStateFlow()
+    val gainReductionDb: StateFlow<Float> = GlobalAudioEffectManager.gainReductionDb
 
-    private val _gainReductionDb = MutableStateFlow(0f)
-    val gainReductionDb: StateFlow<Float> = _gainReductionDb.asStateFlow()
+    val bassEnhanceEnabled: StateFlow<Boolean> = GlobalAudioEffectManager.bassEnhanceEnabled
+    val stereoWidthEnabled: StateFlow<Boolean> = GlobalAudioEffectManager.stereoWidthEnabled
+    val stereoWidthActive: StateFlow<Boolean> = GlobalAudioEffectManager.stereoWidthActive
+
+    val meterAvailable: StateFlow<Boolean> = GlobalAudioEffectManager.meterAvailable
+    val leftLevelDb: StateFlow<Float> = GlobalAudioEffectManager.leftLevelDb
+    val rightLevelDb: StateFlow<Float> = GlobalAudioEffectManager.rightLevelDb
+    val lufsLevel: StateFlow<Float> = GlobalAudioEffectManager.lufsLevel
 
     private val _currentPreset = MutableStateFlow("Flat")
     val currentPreset: StateFlow<String> = _currentPreset.asStateFlow()
 
     val availablePresets: Array<String> = try {
-        nativeEngine?.getAvailablePresets() ?: arrayOf("Flat", "Bass Boost", "Electronic / Horeg", "Rock / Pop", "Vocal / Acoustic", "Classical")
+        nativeEngine?.getAvailablePresets() ?: DspPresets.names.toTypedArray()
     } catch (t: Throwable) {
         Log.w(TAG, "Error fetching presets: ${t.message}")
-        arrayOf("Flat", "Bass Boost", "Electronic / Horeg", "Rock / Pop", "Vocal / Acoustic", "Classical")
+        DspPresets.names.toTypedArray()
     }
 
     init {
@@ -64,92 +96,240 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
         } catch (t: Throwable) {
             Log.w(TAG, "Error initializing native engine parameters: ${t.message}")
         }
+        restoreState()
     }
 
-    fun setPreamp(gainDb: Float) {
-        _preampDb.value = gainDb
+    // ===== Persistensi state DSP =====
+    private fun restoreState() {
+        val p = prefs ?: return
         try {
-            nativeEngine?.setPreamp(gainDb)
-            if (GlobalAudioEffectManager.isRunning.value) {
-                GlobalAudioEffectManager.updatePreamp(gainDb)
+            val preamp = p.getFloat(KEY_PREAMP, 0f)
+            val gains = parseFloats(
+                p.getString(KEY_GAINS, null),
+                List(GlobalAudioEffectManager.BAND_COUNT) { 0f }
+            )
+            val freqs = parseFloats(
+                p.getString(KEY_FREQS, null),
+                GlobalAudioEffectManager.defaultBandFreqs
+            )
+            val qs = parseFloats(
+                p.getString(KEY_QS, null),
+                List(GlobalAudioEffectManager.BAND_COUNT) { 1.4f }
+            )
+            GlobalAudioEffectManager.restoreState(
+                preampDb = preamp,
+                bandGainsDb = gains,
+                bandFreqsHz = freqs,
+                bandQsList = qs,
+                limiterEnabled = p.getBoolean(KEY_LIMITER_ENABLED, true),
+                limiterThresholdDb = p.getFloat(KEY_LIMITER_THRESHOLD, -0.5f),
+                limiterCeilingDb = p.getFloat(KEY_LIMITER_CEILING, -0.1f),
+                limiterReleaseMs = p.getFloat(KEY_LIMITER_RELEASE, 50f),
+                bassEnhanceEnabled = p.getBoolean(KEY_BASS_ENHANCE, false),
+                stereoWidthEnabled = p.getBoolean(KEY_STEREO_WIDTH, false)
+            )
+            _currentPreset.value = p.getString(KEY_PRESET, "Flat") ?: "Flat"
+            syncNativeFromState()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error restore state DSP: ${t.message}")
+        }
+    }
+
+    private fun persistState() {
+        val p = prefs ?: return
+        try {
+            p.edit()
+                .putFloat(KEY_PREAMP, GlobalAudioEffectManager.preampDb.value)
+                .putString(KEY_GAINS, encodeFloats(GlobalAudioEffectManager.bandGains.value))
+                .putString(KEY_FREQS, encodeFloats(GlobalAudioEffectManager.bandFreqs.value))
+                .putString(KEY_QS, encodeFloats(GlobalAudioEffectManager.bandQs.value))
+                .putBoolean(KEY_LIMITER_ENABLED, GlobalAudioEffectManager.limiterEnabled.value)
+                .putFloat(KEY_LIMITER_THRESHOLD, GlobalAudioEffectManager.limiterThresholdDb.value)
+                .putFloat(KEY_LIMITER_CEILING, GlobalAudioEffectManager.limiterCeilingDb.value)
+                .putFloat(KEY_LIMITER_RELEASE, GlobalAudioEffectManager.limiterReleaseMs.value)
+                .putBoolean(KEY_BASS_ENHANCE, GlobalAudioEffectManager.bassEnhanceEnabled.value)
+                .putBoolean(KEY_STEREO_WIDTH, GlobalAudioEffectManager.stereoWidthEnabled.value)
+                .putString(KEY_PRESET, _currentPreset.value)
+                .apply()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error persist state DSP: ${t.message}")
+        }
+    }
+
+    private fun parseFloats(raw: String?, fallback: List<Float>): List<Float> {
+        if (raw.isNullOrBlank()) return fallback
+        return try {
+            raw.split(",").map { it.trim().toFloat() }
+        } catch (_: Throwable) {
+            fallback
+        }
+    }
+
+    private fun encodeFloats(values: List<Float>): String =
+        values.joinToString(",") { it.toString() }
+
+    private fun syncNativeFromState() {
+        try {
+            val freqs = GlobalAudioEffectManager.bandFreqs.value
+            val qs = GlobalAudioEffectManager.bandQs.value
+            val gains = GlobalAudioEffectManager.bandGains.value
+            nativeEngine?.setPreamp(GlobalAudioEffectManager.preampDb.value)
+            for (i in 0 until GlobalAudioEffectManager.BAND_COUNT) {
+                nativeEngine?.setBandParameters(
+                    i, 0,
+                    freqs.getOrElse(i) { GlobalAudioEffectManager.defaultBandFreqs[i] },
+                    qs.getOrElse(i) { 1.4f },
+                    gains.getOrElse(i) { 0f },
+                    true
+                )
             }
+            nativeEngine?.setLimiterEnabled(GlobalAudioEffectManager.limiterEnabled.value)
+            nativeEngine?.setLimiterThreshold(GlobalAudioEffectManager.limiterThresholdDb.value)
+            nativeEngine?.setLimiterRelease(GlobalAudioEffectManager.limiterReleaseMs.value)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error sync native engine: ${t.message}")
+        }
+    }
+
+    // ===== Preamp =====
+    fun setPreamp(gainDb: Float) {
+        GlobalAudioEffectManager.setPreamp(gainDb)
+        try {
+            nativeEngine?.setPreamp(GlobalAudioEffectManager.preampDb.value)
         } catch (t: Throwable) {
             Log.w(TAG, "Error setting preamp: ${t.message}")
         }
+        persistState()
+    }
+
+    // ===== Band EQ =====
+    fun setBandGain(index: Int, gainDb: Float) {
+        if (index !in 0 until GlobalAudioEffectManager.BAND_COUNT) return
+        GlobalAudioEffectManager.setBandGain(index, gainDb)
+        val freqs = GlobalAudioEffectManager.bandFreqs.value
+        val qs = GlobalAudioEffectManager.bandQs.value
+        val g = GlobalAudioEffectManager.bandGains.value
+        try {
+            nativeEngine?.setBandParameters(
+                index, 0,
+                freqs.getOrElse(index) { GlobalAudioEffectManager.defaultBandFreqs[index] },
+                qs.getOrElse(index) { 1.4f },
+                g.getOrElse(index) { 0f },
+                true
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error setting band gain: ${t.message}")
+        }
+        persistState()
+    }
+
+    fun setBandFreq(index: Int, freqHz: Float) {
+        if (index !in 0 until GlobalAudioEffectManager.BAND_COUNT) return
+        GlobalAudioEffectManager.setBandFreq(index, freqHz)
+        try {
+            nativeEngine?.setBandFreq(index, freqHz)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error setting band freq: ${t.message}")
+        }
+        persistState()
+    }
+
+    fun setBandQ(index: Int, q: Float) {
+        if (index !in 0 until GlobalAudioEffectManager.BAND_COUNT) return
+        GlobalAudioEffectManager.setBandQ(index, q)
+        try {
+            nativeEngine?.setBandQ(index, q)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error setting band Q: ${t.message}")
+        }
+        persistState()
     }
 
     fun setBand(index: Int, type: Int, freq: Float, q: Float, gainDb: Float, enabled: Boolean) {
+        GlobalAudioEffectManager.setBand(index, freq, q, gainDb)
         try {
             nativeEngine?.setBandParameters(index, type, freq, q, gainDb, enabled)
-            if (GlobalAudioEffectManager.isRunning.value && index in 0 until 5) {
-                GlobalAudioEffectManager.updateBandGain(index, gainDb)
-            }
         } catch (t: Throwable) {
             Log.w(TAG, "Error setting band: ${t.message}")
         }
+        persistState()
     }
 
+    // ===== Limiter =====
     fun setLimiterEnabled(enabled: Boolean) {
-        _limiterEnabled.value = enabled
+        GlobalAudioEffectManager.setLimiterEnabled(enabled)
         try {
             nativeEngine?.setLimiterEnabled(enabled)
-            if (GlobalAudioEffectManager.isRunning.value) {
-                GlobalAudioEffectManager.updateLimiter(enabled, _limiterThresholdDb.value, _limiterReleaseMs.value)
-            }
         } catch (t: Throwable) {
             Log.w(TAG, "Error setting limiter enabled: ${t.message}")
         }
+        persistState()
     }
 
     fun setLimiterThreshold(thresholdDb: Float) {
-        _limiterThresholdDb.value = thresholdDb
+        GlobalAudioEffectManager.setLimiterThreshold(thresholdDb)
         try {
-            nativeEngine?.setLimiterThreshold(thresholdDb)
-            if (GlobalAudioEffectManager.isRunning.value) {
-                GlobalAudioEffectManager.updateLimiter(_limiterEnabled.value, thresholdDb, _limiterReleaseMs.value)
-            }
+            nativeEngine?.setLimiterThreshold(GlobalAudioEffectManager.limiterThresholdDb.value)
         } catch (t: Throwable) {
             Log.w(TAG, "Error setting limiter threshold: ${t.message}")
         }
+        persistState()
+    }
+
+    fun setLimiterCeiling(ceilingDb: Float) {
+        GlobalAudioEffectManager.setLimiterCeiling(ceilingDb)
+        persistState()
     }
 
     fun setLimiterRelease(releaseMs: Float) {
-        _limiterReleaseMs.value = releaseMs
+        GlobalAudioEffectManager.setLimiterRelease(releaseMs)
         try {
-            nativeEngine?.setLimiterRelease(releaseMs)
-            if (GlobalAudioEffectManager.isRunning.value) {
-                GlobalAudioEffectManager.updateLimiter(_limiterEnabled.value, _limiterThresholdDb.value, releaseMs)
-            }
+            nativeEngine?.setLimiterRelease(GlobalAudioEffectManager.limiterReleaseMs.value)
         } catch (t: Throwable) {
             Log.w(TAG, "Error setting limiter release: ${t.message}")
         }
+        persistState()
     }
 
+    // ===== Bass Enhance & Stereo Width =====
+    fun setBassEnhance(enabled: Boolean) {
+        GlobalAudioEffectManager.setBassEnhance(enabled)
+        persistState()
+    }
+
+    fun setStereoWidth(enabled: Boolean) {
+        GlobalAudioEffectManager.setStereoWidth(enabled)
+        persistState()
+    }
+
+    // ===== Preset =====
     fun loadPreset(presetName: String) {
         _currentPreset.value = presetName
+        val gains = DspPresets.gainsFor(presetName)
+        GlobalAudioEffectManager.setBandGains(gains)
         try {
             nativeEngine?.loadPreset(presetName)
-            _gainReductionDb.value = nativeEngine?.getLimiterGainReductionDb() ?: 0f
-            if (GlobalAudioEffectManager.isRunning.value) {
-                // Sync preset or restart global effects with preset gains
-                GlobalAudioEffectManager.start(
-                    preampDb = _preampDb.value,
-                    limiterEnabled = _limiterEnabled.value,
-                    limiterThresholdDb = _limiterThresholdDb.value,
-                    limiterReleaseMs = _limiterReleaseMs.value
+            nativeEngine?.setPreamp(GlobalAudioEffectManager.preampDb.value)
+            val freqs = GlobalAudioEffectManager.bandFreqs.value
+            val qs = GlobalAudioEffectManager.bandQs.value
+            for (i in 0 until GlobalAudioEffectManager.BAND_COUNT) {
+                nativeEngine?.setBandParameters(
+                    i, 0,
+                    freqs.getOrElse(i) { GlobalAudioEffectManager.defaultBandFreqs[i] },
+                    qs.getOrElse(i) { 1.4f },
+                    gains.getOrElse(i) { 0f },
+                    true
                 )
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Error loading preset: ${t.message}")
         }
+        persistState()
     }
 
     fun updateMeter() {
-        try {
-            _gainReductionDb.value = nativeEngine?.getLimiterGainReductionDb() ?: 0f
-        } catch (t: Throwable) {
-            Log.w(TAG, "Error updating meter: ${t.message}")
-        }
+        // Meter global (VU/LUFS/GR) kini diperbarui oleh GlobalAudioEffectManager
+        // dari Visualizer Session 0, bukan dari buffer uji native.
     }
 
     fun processTestBuffer(left: FloatArray, right: FloatArray) {
