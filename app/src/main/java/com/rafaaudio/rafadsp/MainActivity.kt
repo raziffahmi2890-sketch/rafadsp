@@ -17,7 +17,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.*
@@ -175,19 +174,6 @@ class MainActivity : ComponentActivity() {
                             NavigationBarItem(
                                 selected = selectedTab == 2,
                                 onClick = { selectedTab = 2 },
-                                icon = { Icon(Icons.Rounded.Layers, contentDescription = "Perutean") },
-                                label = { Text("Perutean") },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = Color(0xFF00E5FF),
-                                    selectedTextColor = Color(0xFF00E5FF),
-                                    unselectedIconColor = Color(0xFF8A94A6),
-                                    unselectedTextColor = Color(0xFF8A94A6),
-                                    indicatorColor = Color(0xFF1E2330)
-                                )
-                            )
-                            NavigationBarItem(
-                                selected = selectedTab == 3,
-                                onClick = { selectedTab = 3 },
                                 icon = { Icon(Icons.Rounded.Vibration, contentDescription = "Preset") },
                                 label = { Text("Preset") },
                                 colors = NavigationBarItemDefaults.colors(
@@ -209,8 +195,7 @@ class MainActivity : ComponentActivity() {
                         when (selectedTab) {
                             0 -> EqualizerScreen(audioEngine = audioEngineManager)
                             1 -> LimiterScreen(audioEngine = audioEngineManager)
-                            2 -> RoutingScreen(audioEngine = audioEngineManager)
-                            3 -> PresetsScreen(audioEngine = audioEngineManager)
+                            2 -> PresetsScreen(audioEngine = audioEngineManager)
                         }
                     }
 

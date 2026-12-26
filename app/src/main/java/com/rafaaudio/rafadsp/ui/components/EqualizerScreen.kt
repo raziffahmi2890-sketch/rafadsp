@@ -1,5 +1,9 @@
 package com.rafaaudio.rafadsp.ui.components
 
+import android.content.Context
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -9,6 +13,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BluetoothAudio
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Speaker
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,11 +29,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rafaaudio.rafadsp.audio.AudioEngineManager
+import com.rafaaudio.rafadsp.audio.GlobalAudioEffectManager
+import com.rafaaudio.rafadsp.audio.GlobalAudioService
 import kotlin.math.abs
 
 private fun Float.safeRange(min: Float, max: Float, fallback: Float = 0f): Float =
@@ -32,6 +48,36 @@ private fun Float.safeRange(min: Float, max: Float, fallback: Float = 0f): Float
 
 private fun Float.safeFraction(): Float =
     if (isFinite()) coerceIn(0f, 1f) else 0f
+
+private fun audioDeviceTypeLabel(type: Int): String = when (type) {
+    AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "Speaker Bawaan"
+    AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "Earpiece"
+    AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headset Kabel"
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Headphone Kabel"
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> "Bluetooth A2DP"
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth SCO"
+    AudioDeviceInfo.TYPE_USB_DEVICE -> "USB Audio"
+    AudioDeviceInfo.TYPE_USB_HEADSET -> "USB Headset"
+    AudioDeviceInfo.TYPE_USB_ACCESSORY -> "USB Accessory"
+    AudioDeviceInfo.TYPE_HDMI -> "HDMI"
+    AudioDeviceInfo.TYPE_LINE_ANALOG -> "Line Out Analog"
+    AudioDeviceInfo.TYPE_LINE_DIGITAL -> "Line Out Digital"
+    AudioDeviceInfo.TYPE_AUX_LINE -> "Aux Line"
+    AudioDeviceInfo.TYPE_BLE_HEADSET -> "Bluetooth LE Headset"
+    AudioDeviceInfo.TYPE_BLE_SPEAKER -> "Bluetooth LE Speaker"
+    else -> "Perangkat Audio"
+}
+
+private fun audioDeviceIcon(type: Int): ImageVector = when (type) {
+    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+    AudioDeviceInfo.TYPE_BLE_HEADSET,
+    AudioDeviceInfo.TYPE_BLE_SPEAKER -> Icons.Rounded.BluetoothAudio
+    AudioDeviceInfo.TYPE_WIRED_HEADSET,
+    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+    AudioDeviceInfo.TYPE_USB_HEADSET -> Icons.Rounded.Headphones
+    else -> Icons.Rounded.Speaker
+}
 
 data class ParametricBandState(
     val id: Int,
@@ -41,6 +87,77 @@ data class ParametricBandState(
     val defaultGain: Float,
     val defaultQ: Float
 )
+
+@Composable
+private fun EqParamRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    accent: Color,
+    onValueChange: (Float) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            color = Color(0xFF8A94A6),
+            fontSize = 10.sp,
+            modifier = Modifier.width(66.dp),
+            maxLines = 1
+        )
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = range,
+            modifier = Modifier
+                .weight(1f)
+                .height(18.dp),
+            colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent)
+        )
+        Text(
+            text = valueText,
+            color = Color(0xFFE5E7EB),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.width(58.dp),
+            textAlign = TextAlign.End,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun CompactToggleRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier
+            .weight(1f)
+            .padding(end = 8.dp)) {
+            Text(text = title, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = Color.White)
+            Text(text = description, fontSize = 10.sp, color = Color(0xFF8A94A6))
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color(0xFF0B0D10),
+                checkedTrackColor = Color(0xFF00E5FF)
+            )
+        )
+    }
+}
 
 @Composable
 fun EqualizerScreen(
@@ -58,7 +175,82 @@ fun EqualizerScreen(
     val rightVuLevel by audioEngine.rightLevelDb.collectAsState()
     val lufsLevel by audioEngine.lufsLevel.collectAsState()
     val meterAvailable by audioEngine.meterAvailable.collectAsState()
+
+    val bassEnhance by audioEngine.bassEnhanceEnabled.collectAsState()
+    val surroundSound by audioEngine.stereoWidthEnabled.collectAsState()
+    val stereoWidthActive by audioEngine.stereoWidthActive.collectAsState()
+    val isGlobalRunning by GlobalAudioEffectManager.isRunning.collectAsState()
+    val globalError by GlobalAudioEffectManager.lastError.collectAsState()
+
+    val context = LocalContext.current
+    val isInspection = LocalInspectionMode.current
     val safePreampDb = preampDb.safeRange(-12f, 12f)
+
+    val audioManager = remember(context) {
+        try {
+            context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        } catch (_: Throwable) {
+            null
+        }
+    }
+    var outputDevices by remember { mutableStateOf<List<AudioDeviceInfo>>(emptyList()) }
+
+    DisposableEffect(audioManager, isInspection) {
+        if (audioManager == null || isInspection) {
+            onDispose { }
+        } else {
+            fun refresh() {
+                try {
+                    outputDevices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+                } catch (_: Throwable) {
+                    outputDevices = emptyList()
+                }
+            }
+            val callback = object : AudioDeviceCallback() {
+                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = refresh()
+                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = refresh()
+            }
+            var registered = false
+            try {
+                audioManager.registerAudioDeviceCallback(callback, null)
+                registered = true
+            } catch (_: Throwable) {
+            }
+            refresh()
+            onDispose {
+                if (registered) {
+                    try { audioManager.unregisterAudioDeviceCallback(callback) } catch (_: Throwable) {}
+                }
+            }
+        }
+    }
+
+    fun onGlobalToggled() {
+        if (isInspection) return
+        if (isGlobalRunning) {
+            GlobalAudioEffectManager.stop()
+            try {
+                GlobalAudioService.stop(context)
+            } catch (_: Throwable) {}
+        } else {
+            val success = try {
+                GlobalAudioEffectManager.start()
+            } catch (t: Throwable) {
+                GlobalAudioEffectManager.reportError("Gagal memulai efek global: ${t.message}")
+                false
+            }
+            if (success) {
+                try {
+                    GlobalAudioService.start(context)
+                } catch (t: Throwable) {
+                    GlobalAudioEffectManager.stop()
+                    GlobalAudioEffectManager.reportError(
+                        "Gagal menjalankan layanan latar depan: ${t.message}"
+                    )
+                }
+            }
+        }
+    }
 
     val bands = remember {
         listOf(
@@ -83,87 +275,172 @@ fun EqualizerScreen(
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Master Dashboard Status Card (Compact Padding & Scaled Sliders)
+        // ===== KARTU STATUS UTAMA & GLOBAL DSP OUT =====
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF14171F))
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column {
-                    Text(text = "OUTPUT UTAMA", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 10.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
-                        Text(
-                            text = if (meterAvailable) "%.1f".format(lufsLevel) else "--",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF00E5FF)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(text = "OUTPUT UTAMA", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 10.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
+                            Text(
+                                text = if (meterAvailable) "%.1f".format(lufsLevel) else "--",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF00E5FF)
+                            )
+                            Text(text = "LUFS", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8A94A6), fontSize = 10.sp, modifier = Modifier.padding(bottom = 2.dp))
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = if (isGlobalRunning) Color(0xFF00E5FF) else Color(0xFF8A94A6),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(text = "GLOBAL DSP OUT", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 9.sp)
+                            }
+                            Text(
+                                text = if (isGlobalRunning) "AKTIF • Session 0" else "Nonaktif",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isGlobalRunning) Color(0xFF00E676) else Color(0xFF8A94A6),
+                                fontSize = 10.sp
+                            )
+                        }
+                        Switch(
+                            checked = isGlobalRunning,
+                            onCheckedChange = { onGlobalToggled() },
+                            enabled = !isInspection,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color(0xFF0B0D10),
+                                checkedTrackColor = Color(0xFF00E5FF)
+                            )
                         )
-                        Text(text = "LUFS", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8A94A6), fontSize = 10.sp, modifier = Modifier.padding(bottom = 2.dp))
                     }
                 }
 
-                Column(modifier = Modifier.width(95.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(text = "K", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 9.sp)
-                        Text(text = "D", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 9.sp)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color(0xFF1E2330))
-                    ) {
-                        val frac = ((leftVuLevel + 20f) / 23f).safeFraction()
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(frac)
-                                .background(Brush.horizontalGradient(listOf(Color(0xFF00E5FF), Color(0xFF00E676), Color(0xFFFF5722))))
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color(0xFF1E2330))
-                    ) {
-                        val frac = ((rightVuLevel + 20f) / 23f).safeFraction()
-                        Box(
-                            modifier = Modifier
-                                .fillMaxHeight()
-                                .fillMaxWidth(frac)
-                                .background(Brush.horizontalGradient(listOf(Color(0xFF00E5FF), Color(0xFF00E676), Color(0xFFFF5722))))
-                        )
-                    }
-                }
-
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(text = "PREAMP: ${"%.1f".format(safePreampDb)}dB", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 10.sp)
-                    Slider(
-                        value = safePreampDb,
-                        onValueChange = { audioEngine.setPreamp(it) },
-                        valueRange = -12f..12f,
-                        modifier = Modifier.width(85.dp).height(20.dp),
-                        colors = SliderDefaults.colors(thumbColor = Color(0xFF00E5FF), activeTrackColor = Color(0xFF00E5FF))
+                if (globalError != null && !isGlobalRunning) {
+                    Text(
+                        text = "Error: $globalError",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFFF5722),
+                        fontSize = 10.sp
                     )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(text = "VU KIRI / KANAN", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 9.sp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Color(0xFF1E2330))
+                        ) {
+                            val frac = ((leftVuLevel + 20f) / 23f).safeFraction()
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(frac)
+                                    .background(Brush.horizontalGradient(listOf(Color(0xFF00E5FF), Color(0xFF00E676), Color(0xFFFF5722))))
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Color(0xFF1E2330))
+                        ) {
+                            val frac = ((rightVuLevel + 20f) / 23f).safeFraction()
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(frac)
+                                    .background(Brush.horizontalGradient(listOf(Color(0xFF00E5FF), Color(0xFF00E676), Color(0xFFFF5722))))
+                            )
+                        }
+                    }
+
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(text = "PREAMP: ${"%.1f".format(safePreampDb)}dB", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 9.sp)
+                        Slider(
+                            value = safePreampDb,
+                            onValueChange = { audioEngine.setPreamp(it) },
+                            valueRange = -12f..12f,
+                            modifier = Modifier
+                                .width(110.dp)
+                                .height(20.dp),
+                            colors = SliderDefaults.colors(thumbColor = Color(0xFF00E5FF), activeTrackColor = Color(0xFF00E5FF))
+                        )
+                    }
                 }
             }
         }
 
-        // 5-Band Parametric EQ Interactive Response Canvas
+        // ===== PEMILIH BAND EQ =====
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            bands.forEachIndexed { index, band ->
+                val isSelected = selectedBandIndex == index
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { selectedBandIndex = index },
+                    label = { Text(band.name, fontSize = 10.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = Color(0xFF14171F),
+                        selectedContainerColor = band.color,
+                        selectedLabelColor = Color(0xFF0B0D10),
+                        labelColor = Color(0xFF8A94A6)
+                    )
+                )
+            }
+        }
+
+        // ===== KURVA RESPONS EQ 5-BAND =====
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(180.dp),
+                .height(160.dp),
             shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(containerColor = Color(0xFF14171F))
         ) {
@@ -272,7 +549,7 @@ fun EqualizerScreen(
             }
         }
 
-        // Active Band Parametric Tuning Controls Card
+        // ===== PARAMETER BAND AKTIF =====
         val activeBand = bands[selectedBandIndex]
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -283,7 +560,7 @@ fun EqualizerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -293,86 +570,61 @@ fun EqualizerScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Box(
                             modifier = Modifier
-                                .size(10.dp)
+                                .size(8.dp)
                                 .clip(CircleShape)
                                 .background(activeBand.color)
                         )
-                        val filterTypeLabel = when (activeBand.id) {
-                            1 -> "Rak Rendah (Low Shelf)"
-                            5 -> "Rak Tinggi (High Shelf)"
-                            else -> "Puncak (Peaking)"
-                        }
                         Column {
-                            Text(text = "Band ${activeBand.id} • ${activeBand.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
-                            Text(text = "Tipe Filter: $filterTypeLabel", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 10.sp)
+                            Text(text = "Band ${activeBand.id} • ${activeBand.name}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = Color.White, fontSize = 12.sp)
+                            val filterTypeLabel = when (activeBand.id) {
+                                1 -> "Rak Rendah (Low Shelf)"
+                                5 -> "Rak Tinggi (High Shelf)"
+                                else -> "Puncak (Peaking)"
+                            }
+                            Text(text = "Tipe Filter: $filterTypeLabel", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 9.sp)
                         }
                     }
                     Text(
                         text = "Gain: ${"%.1f".format(gains.getOrElse(selectedBandIndex) { 0f })}dB",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Bold,
-                        color = activeBand.color
+                        color = activeBand.color,
+                        fontSize = 11.sp
                     )
                 }
 
-                // Freq Slider
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(text = "Frekuensi: ${freqs.getOrElse(selectedBandIndex) { activeBand.defaultFreq }.toInt()}Hz", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
-                    Slider(
-                        value = freqs.getOrElse(selectedBandIndex) { activeBand.defaultFreq }
-                            .safeRange(20f, 20000f, activeBand.defaultFreq),
-                        onValueChange = { newVal ->
-                            audioEngine.setBandFreq(selectedBandIndex, newVal)
-                        },
-                        valueRange = 20f..20000f,
-                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(18.dp),
-                        colors = SliderDefaults.colors(thumbColor = activeBand.color, activeTrackColor = activeBand.color)
-                    )
-                }
+                val rawFreq = freqs.getOrElse(selectedBandIndex) { activeBand.defaultFreq }
+                EqParamRow(
+                    label = "Frekuensi",
+                    valueText = "${rawFreq.safeRange(20f, 20000f, activeBand.defaultFreq).toInt()} Hz",
+                    value = rawFreq.safeRange(20f, 20000f, activeBand.defaultFreq),
+                    range = 20f..20000f,
+                    accent = activeBand.color,
+                    onValueChange = { audioEngine.setBandFreq(selectedBandIndex, it) }
+                )
 
-                // Gain Slider
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(text = "Gain: ${"%.1f".format(gains.getOrElse(selectedBandIndex) { 0f })}dB", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
-                    Slider(
-                        value = gains.getOrElse(selectedBandIndex) { 0f }.safeRange(-15f, 15f),
-                        onValueChange = { newVal ->
-                            audioEngine.setBandGain(selectedBandIndex, newVal)
-                        },
-                        valueRange = -15f..15f,
-                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(18.dp),
-                        colors = SliderDefaults.colors(thumbColor = activeBand.color, activeTrackColor = activeBand.color)
-                    )
-                }
+                val rawGain = gains.getOrElse(selectedBandIndex) { 0f }
+                EqParamRow(
+                    label = "Gain",
+                    valueText = "${"%.1f".format(rawGain.safeRange(-15f, 15f))} dB",
+                    value = rawGain.safeRange(-15f, 15f),
+                    range = -15f..15f,
+                    accent = activeBand.color,
+                    onValueChange = { audioEngine.setBandGain(selectedBandIndex, it) }
+                )
 
-                // Q Factor Slider
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(text = "Faktor Q: ${"%.2f".format(qFactors.getOrElse(selectedBandIndex) { activeBand.defaultQ })}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
-                    Slider(
-                        value = qFactors.getOrElse(selectedBandIndex) { activeBand.defaultQ }
-                            .safeRange(0.5f, 10.0f, activeBand.defaultQ),
-                        onValueChange = { newVal ->
-                            audioEngine.setBandQ(selectedBandIndex, newVal)
-                        },
-                        valueRange = 0.5f..10.0f,
-                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp).height(18.dp),
-                        colors = SliderDefaults.colors(thumbColor = activeBand.color, activeTrackColor = activeBand.color)
-                    )
-                }
+                val rawQ = qFactors.getOrElse(selectedBandIndex) { activeBand.defaultQ }
+                EqParamRow(
+                    label = "Faktor Q",
+                    valueText = "%.2f".format(rawQ.safeRange(0.5f, 10.0f, activeBand.defaultQ)),
+                    value = rawQ.safeRange(0.5f, 10.0f, activeBand.defaultQ),
+                    range = 0.5f..10.0f,
+                    accent = activeBand.color,
+                    onValueChange = { audioEngine.setBandQ(selectedBandIndex, it) }
+                )
 
                 Text(
-                    text = "Q & bentuk filter halus disimpan untuk mesin native/UI; efek global Session 0 memakai EQ DynamicsProcessing.",
+                    text = "Q & bentuk filter disimpan untuk mesin native/UI; efek global Session 0 memakai EQ DynamicsProcessing.",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFF8A94A6),
                     fontSize = 9.sp
@@ -380,7 +632,7 @@ fun EqualizerScreen(
             }
         }
 
-        // Horizontal Scrollable Preset Chips
+        // ===== PRESET CEPAT =====
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -398,6 +650,114 @@ fun EqualizerScreen(
                         selectedLabelColor = Color(0xFF0B0D10),
                         labelColor = Color(0xFF8A94A6)
                     )
+                )
+            }
+        }
+
+        // ===== PERUTEAN, PERANGKAT OUTPUT & PENGUATAN DSP =====
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF14171F))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "PERUTEAN & PERANGKAT OUTPUT",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF8A94A6),
+                    fontSize = 10.sp
+                )
+
+                if (outputDevices.isEmpty()) {
+                    Text(
+                        text = if (isInspection) "Speaker Bawaan" else "Tidak ada perangkat output terdeteksi",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF8A94A6),
+                        fontSize = 11.sp
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        outputDevices.forEach { device ->
+                            val typeLabel = audioDeviceTypeLabel(device.type)
+                            val productName = device.productName?.toString()?.trim().orEmpty()
+                            val name = if (productName.isNotEmpty() && productName != "unknown") productName else typeLabel
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFF1E2330),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = audioDeviceIcon(device.type),
+                                        contentDescription = null,
+                                        tint = Color(0xFF00E5FF),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = name,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "$typeLabel • Terhubung",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFF8A94A6),
+                                            fontSize = 9.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = "Daftar dibaca langsung dari AudioManager; output aktif dikelola sistem Android.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF8A94A6),
+                    fontSize = 9.sp
+                )
+
+                HorizontalDivider(color = Color(0xFF1E2330))
+
+                CompactToggleRow(
+                    title = "Resonansi Sub-Bass Horeg",
+                    description = "Sub-harmonik 30–60 Hz via band EQ rendah",
+                    checked = bassEnhance,
+                    onCheckedChange = { audioEngine.setBassEnhance(it) }
+                )
+
+                HorizontalDivider(color = Color(0xFF1E2330))
+
+                CompactToggleRow(
+                    title = "Pencitraan Stereo Luas",
+                    description = when {
+                        !surroundSound -> "Memperluas panggung suara via Virtualizer global"
+                        !isGlobalRunning -> "Aktif saat Global DSP Out dinyalakan"
+                        stereoWidthActive -> "Virtualizer global aktif pada Session 0"
+                        else -> "Virtualizer tidak didukung pada perangkat ini"
+                    },
+                    checked = surroundSound,
+                    onCheckedChange = { audioEngine.setStereoWidth(it) }
                 )
             }
         }
