@@ -413,7 +413,7 @@ fun EqualizerScreen(
                     Text(text = "OUTPUT UTAMA", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 10.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
                         Text(text = if (lufsLevel > -100f) "%.1f".format(lufsLevel) else "--", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFF00E5FF))
-                        Text(text = "LUFS", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8A94A6), fontSize = 10.sp, modifier = Modifier.padding(bottom = 2.dp))
+                        Text(text = "dBFS RMS", style = MaterialTheme.typography.bodySmall, color = Color(0xFF8A94A6), fontSize = 10.sp, modifier = Modifier.padding(bottom = 2.dp))
                     }
                 }
 

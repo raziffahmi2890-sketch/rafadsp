@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity() {
             Log.e("MainActivity", "Failed to initialize AudioEngineManager: ${t.message}", t)
             audioEngineManager = AudioEngineManager(isInspectionMode = true)
         }
-        if (!DspEngineNative.isNativeSupported()) {
+        if (!audioEngineManager.isNativeReady) {
             audioEngineManager.setStatusMessage(
                 "Pustaka DSP native gagal dimuat — audio tidak dapat diolah"
             )
@@ -101,12 +101,11 @@ class MainActivity : ComponentActivity() {
                 var showCreditsDialog by remember { mutableStateOf(false) }
                 var showMenu by remember { mutableStateOf(false) }
 
-                LaunchedEffect(Unit) {
+                LaunchedEffect(isProcessing) {
+                    if (!isProcessing) return@LaunchedEffect
                     while (true) {
+                        audioEngineManager.updateMeter()
                         delay(50)
-                        if (audioEngineManager.isProcessing.value) {
-                            audioEngineManager.updateMeter()
-                        }
                     }
                 }
 
@@ -294,7 +293,7 @@ class MainActivity : ComponentActivity() {
             )
             return
         }
-        if (!DspEngineNative.isNativeSupported()) {
+        if (!DspEngineNative.isNativeSupported() || !audioEngineManager.isNativeReady) {
             audioEngineManager.setStatusMessage(
                 "Pustaka DSP native tidak tersedia — pemrosesan dibatalkan"
             )

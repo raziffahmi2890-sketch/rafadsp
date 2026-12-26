@@ -200,16 +200,39 @@ void Limiter::process(float* leftChannel, float* rightChannel, int numFrames,
 }
 
 DspEngine::DspEngine() : sampleRate(48000.0f) {
+    for (auto& reader : snapshotReaders) {
+        reader.store(0, std::memory_order_relaxed);
+    }
     initPresets();
     setNumBands(5);
 }
 
 void DspEngine::publishSnapshot() {
     Snapshot next = buildSnapshot();
-    const uint32_t current = snapshotIndex.load(std::memory_order_relaxed);
-    const uint32_t slot = (current + 1u) % SNAPSHOT_SLOTS;
-    snapshots[slot] = next;
-    snapshotIndex.store(slot, std::memory_order_release);
+    uint32_t target = 0;
+
+    // Never overwrite the live snapshot or a slot an audio callback is copying.
+    // The audio thread never waits: it only retries if the live index changes
+    // between loading the index and entering the slot.
+    for (;;) {
+        const uint32_t current = snapshotIndex.load(std::memory_order_acquire);
+        bool found = false;
+        for (uint32_t delta = 1; delta < SNAPSHOT_SLOTS; ++delta) {
+            const uint32_t candidate = (current + delta) % SNAPSHOT_SLOTS;
+            if (snapshotReaders[candidate].load(std::memory_order_acquire) == 0) {
+                target = candidate;
+                found = true;
+                break;
+            }
+        }
+        if (found) {
+            break;
+        }
+        std::this_thread::yield();
+    }
+
+    snapshots[target] = next;
+    snapshotIndex.store(target, std::memory_order_release);
 }
 
 DspEngine::Snapshot DspEngine::buildSnapshot() const {
@@ -249,6 +272,13 @@ DspEngine::Snapshot DspEngine::buildSnapshot() const {
 void DspEngine::setSampleRate(float sr) {
     std::lock_guard<std::mutex> lock(writeMutex);
     sampleRate = clampFloat(sr, 8000.0f, 192000.0f);
+    // Filter states were computed for the previous sample rate; reset them to
+    // avoid a transient when the output stream sample rate changes.
+    for (int i = 0; i < MAX_BANDS; ++i) {
+        leftFilters[i].reset();
+        rightFilters[i].reset();
+    }
+    limiter.reset();
     publishSnapshot();
 }
 
@@ -282,7 +312,13 @@ void DspEngine::setBandParameters(int bandIndex, FilterType type, float freq, fl
                                   float gainDb, bool enabled) {
     std::lock_guard<std::mutex> lock(writeMutex);
     if (bandIndex >= 0 && bandIndex < MAX_BANDS && bandParams[bandIndex].frequency > 0.0f) {
-        bandParams[bandIndex] = {type, clampFloat(freq, 10.0f, sampleRate * 0.49f), q, gainDb, enabled};
+        bandParams[bandIndex] = {
+            type,
+            clampFloat(freq, 10.0f, sampleRate * 0.49f),
+            clampFloat(q, 0.1f, 30.0f),
+            clampFloat(gainDb, -24.0f, 24.0f),
+            enabled
+        };
         publishSnapshot();
     }
 }
@@ -298,7 +334,7 @@ void DspEngine::setBandFreq(int bandIndex, float freq) {
 void DspEngine::setBandGain(int bandIndex, float gainDb) {
     std::lock_guard<std::mutex> lock(writeMutex);
     if (bandIndex >= 0 && bandIndex < MAX_BANDS && bandParams[bandIndex].frequency > 0.0f) {
-        bandParams[bandIndex].gainDb = gainDb;
+        bandParams[bandIndex].gainDb = clampFloat(gainDb, -24.0f, 24.0f);
         publishSnapshot();
     }
 }
@@ -306,7 +342,7 @@ void DspEngine::setBandGain(int bandIndex, float gainDb) {
 void DspEngine::setBandQ(int bandIndex, float q) {
     std::lock_guard<std::mutex> lock(writeMutex);
     if (bandIndex >= 0 && bandIndex < MAX_BANDS && bandParams[bandIndex].frequency > 0.0f) {
-        bandParams[bandIndex].q = q;
+        bandParams[bandIndex].q = clampFloat(q, 0.1f, 30.0f);
         publishSnapshot();
     }
 }
@@ -423,12 +459,29 @@ void DspEngine::processBuffer(float* leftChannel, float* rightChannel, int numFr
         return;
     }
 
-    const uint32_t index = snapshotIndex.load(std::memory_order_acquire);
-    const Snapshot cfg = snapshots[index];
+    Snapshot cfg;
+    for (;;) {
+        const uint32_t index = snapshotIndex.load(std::memory_order_acquire);
+        snapshotReaders[index].fetch_add(1, std::memory_order_acq_rel);
+        if (snapshotIndex.load(std::memory_order_acquire) == index) {
+            cfg = snapshots[index];
+            snapshotReaders[index].fetch_sub(1, std::memory_order_release);
+            break;
+        }
+        snapshotReaders[index].fetch_sub(1, std::memory_order_release);
+    }
 
     for (int i = 0; i < numFrames; ++i) {
-        float l = leftChannel[i] * cfg.preampMultiplier;
-        float r = rightChannel[i] * cfg.preampMultiplier;
+        float l = leftChannel[i];
+        float r = rightChannel[i];
+        if (!std::isfinite(l)) {
+            l = 0.0f;
+        }
+        if (!std::isfinite(r)) {
+            r = 0.0f;
+        }
+        l *= cfg.preampMultiplier;
+        r *= cfg.preampMultiplier;
 
         for (int b = 0; b < cfg.numBands && b < MAX_BANDS; ++b) {
             if (cfg.bandActive[b]) {
@@ -437,8 +490,8 @@ void DspEngine::processBuffer(float* leftChannel, float* rightChannel, int numFr
             }
         }
 
-        leftChannel[i] = l;
-        rightChannel[i] = r;
+        leftChannel[i] = std::isfinite(l) ? l : 0.0f;
+        rightChannel[i] = std::isfinite(r) ? r : 0.0f;
     }
 
     if (cfg.limiterEnabled) {

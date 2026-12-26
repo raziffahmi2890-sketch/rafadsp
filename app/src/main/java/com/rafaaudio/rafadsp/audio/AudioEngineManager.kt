@@ -21,6 +21,8 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
@@ -77,7 +79,7 @@ class AudioEngineManager private constructor(
 
     private val nativeEngine: DspEngineNative? = if (isLibraryLoaded && !isInspectionMode) {
         try {
-            DspEngineNative()
+            DspEngineNative().takeIf { it.isReady() }
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to instantiate DspEngineNative: ${t.message}")
             null
@@ -85,6 +87,9 @@ class AudioEngineManager private constructor(
     } else {
         null
     }
+
+    val isNativeReady: Boolean
+        get() = nativeEngine?.isReady() == true
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val resourceLock = Any()
@@ -163,12 +168,11 @@ class AudioEngineManager private constructor(
     }
 
     init {
+        // Note: global session-0 DSP is created lazily only when explicitly
+        // enabled. Eagerly constructing DynamicsProcessing(0) at startup is
+        // unnecessary and holds a global audio effect even when unused.
         if (!isInspectionMode) {
             initializeNativeDspOnce()
-            // Centralized, process-wide singleton initialization. Both MainActivity
-            // and AudioCaptureService share this manager, so global effects are
-            // initialized exactly once instead of from every component.
-            DynamicsProcessingManager.getInstance().initialize()
         }
     }
 
@@ -405,6 +409,11 @@ class AudioEngineManager private constructor(
             return false
         }
 
+        if (!isNativeReady) {
+            _processingStatus.value = "Pustaka DSP native tidak tersedia — audio tidak dapat diolah"
+            return false
+        }
+
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
             != PackageManager.PERMISSION_GRANTED
         ) {
@@ -615,14 +624,22 @@ class AudioEngineManager private constructor(
     ) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
 
-        val shortCapture = ShortArray(FRAMES_PER_BUFFER * 2)
-        val left = FloatArray(FRAMES_PER_BUFFER)
-        val right = FloatArray(FRAMES_PER_BUFFER)
-        val floatInterleaved = if (useFloatOutput) FloatArray(FRAMES_PER_BUFFER * 2) else FloatArray(0)
-        val shortInterleaved = if (!useFloatOutput) ShortArray(FRAMES_PER_BUFFER * 2) else ShortArray(0)
         var errorMessage: String? = null
 
         try {
+            val channels = if (captureChannels >= 2) 2 else 1
+            val shortCapture = ShortArray(FRAMES_PER_BUFFER * channels)
+            val leftDirect = ByteBuffer.allocateDirect(FRAMES_PER_BUFFER * Float.SIZE_BYTES)
+                .order(ByteOrder.nativeOrder())
+            val rightDirect = ByteBuffer.allocateDirect(FRAMES_PER_BUFFER * Float.SIZE_BYTES)
+                .order(ByteOrder.nativeOrder())
+            val leftFloats = leftDirect.asFloatBuffer()
+            val rightFloats = rightDirect.asFloatBuffer()
+            val floatInterleaved =
+                if (useFloatOutput) FloatArray(FRAMES_PER_BUFFER * 2) else FloatArray(0)
+            val shortInterleaved =
+                if (!useFloatOutput) ShortArray(FRAMES_PER_BUFFER * 2) else ShortArray(0)
+
             while (processingRunning.get() && !Thread.currentThread().isInterrupted) {
                 val samplesRead = record.read(
                     shortCapture,
@@ -634,31 +651,31 @@ class AudioEngineManager private constructor(
                     errorMessage = "AudioRecord error $samplesRead"
                     break
                 }
-                val channels = if (captureChannels >= 2) 2 else 1
                 val frames = minOf(samplesRead / channels, FRAMES_PER_BUFFER)
                 if (frames <= 0) continue
 
-                if (captureChannels >= 2) {
+                if (channels == 2) {
                     for (i in 0 until frames) {
-                        left[i] = shortCapture[i * 2] / 32768.0f
-                        right[i] = shortCapture[i * 2 + 1] / 32768.0f
+                        leftFloats.put(i, shortCapture[i * 2] / 32768.0f)
+                        rightFloats.put(i, shortCapture[i * 2 + 1] / 32768.0f)
                     }
                 } else {
                     for (i in 0 until frames) {
                         val sample = shortCapture[i] / 32768.0f
-                        left[i] = sample
-                        right[i] = sample
+                        leftFloats.put(i, sample)
+                        rightFloats.put(i, sample)
                     }
                 }
 
-                // Process through the native 32-bit floating point EQ + limiter chain.
-                nativeEngine?.processBuffer(left, right, frames)
+                // Process through the native 32-bit floating point EQ + limiter chain
+                // using pre-allocated direct buffers (no JNI copies on the audio thread).
+                nativeEngine?.processBufferDirect(leftDirect, rightDirect, frames)
 
                 val totalSamples = frames * 2
                 if (useFloatOutput) {
                     for (i in 0 until frames) {
-                        floatInterleaved[i * 2] = left[i]
-                        floatInterleaved[i * 2 + 1] = right[i]
+                        floatInterleaved[i * 2] = leftFloats.get(i)
+                        floatInterleaved[i * 2 + 1] = rightFloats.get(i)
                     }
                     var offset = 0
                     while (offset < totalSamples && processingRunning.get()) {
@@ -677,9 +694,9 @@ class AudioEngineManager private constructor(
                 } else {
                     for (i in 0 until frames) {
                         shortInterleaved[i * 2] =
-                            (left[i].coerceIn(-1.0f, 1.0f) * 32767.0f).roundToInt().toShort()
+                            (leftFloats.get(i).coerceIn(-1.0f, 1.0f) * 32767.0f).roundToInt().toShort()
                         shortInterleaved[i * 2 + 1] =
-                            (right[i].coerceIn(-1.0f, 1.0f) * 32767.0f).roundToInt().toShort()
+                            (rightFloats.get(i).coerceIn(-1.0f, 1.0f) * 32767.0f).roundToInt().toShort()
                     }
                     var offset = 0
                     while (offset < totalSamples && processingRunning.get()) {
@@ -747,7 +764,7 @@ class AudioEngineManager private constructor(
 
         if (thread != null && thread !== Thread.currentThread()) {
             try {
-                thread.join(500)
+                thread.join(1500)
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
             }

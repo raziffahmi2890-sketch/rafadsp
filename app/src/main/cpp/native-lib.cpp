@@ -228,4 +228,29 @@ Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeProcessBuffer(JNIEnv *env
     }
 }
 
+JNIEXPORT void JNICALL
+Java_com_rafaaudio_rafadsp_audio_DspEngineNative_nativeProcessDirect(JNIEnv *env, jobject thiz,
+                                                                       jlong handle, jobject left,
+                                                                       jobject right, jint numFrames) {
+    auto* engine = reinterpret_cast<DspEngine*>(handle);
+    if (!engine || !left || !right || numFrames <= 0) return;
+
+    // Direct buffers are allocated once on the Kotlin side so the audio thread
+    // performs zero JNI array copies/allocations per callback.
+    const jlong leftCapacity = env->GetDirectBufferCapacity(left);
+    const jlong rightCapacity = env->GetDirectBufferCapacity(right);
+    if (leftCapacity < 0 || rightCapacity < 0) return;
+
+    auto* leftPtr = static_cast<float*>(env->GetDirectBufferAddress(left));
+    auto* rightPtr = static_cast<float*>(env->GetDirectBufferAddress(right));
+    if (!leftPtr || !rightPtr) return;
+
+    const jlong maxFrames = std::min(leftCapacity / static_cast<jlong>(sizeof(float)),
+                                     rightCapacity / static_cast<jlong>(sizeof(float)));
+    const jint frames = static_cast<jint>(std::min<jlong>(numFrames, maxFrames));
+    if (frames <= 0) return;
+
+    engine->processBuffer(leftPtr, rightPtr, frames);
+}
+
 }

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 enum FilterType {
@@ -117,7 +118,7 @@ private:
         std::array<uint8_t, MAX_BANDS> bandActive{};
     };
 
-    static constexpr int SNAPSHOT_SLOTS = 16;
+    static constexpr int SNAPSHOT_SLOTS = 3;
 
     float sampleRate;
     std::array<BandParameters, MAX_BANDS> bandParams{};
@@ -128,6 +129,7 @@ private:
 
     std::array<Snapshot, SNAPSHOT_SLOTS> snapshots{};
     std::atomic<uint32_t> snapshotIndex{0};
+    std::array<std::atomic<uint32_t>, SNAPSHOT_SLOTS> snapshotReaders{};
 
     std::atomic<bool> limiterEnabled{true};
     std::atomic<float> limiterThresholdDb{-0.5f};

@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-	
-	<style name="Theme.Rafadsp" parent="android:Theme.Material.Light.NoActionBar" />
+	<color name="pro_background">#FF0B0D10</color>
+	<style name="Theme.Rafadsp" parent="android:Theme.Material.NoActionBar">
+		<item name="android:windowBackground">@color/pro_background</item>
+		<item name="android:statusBarColor">@color/pro_background</item>
+		<item name="android:navigationBarColor">@color/pro_background</item>
+	</style>
 </resources>

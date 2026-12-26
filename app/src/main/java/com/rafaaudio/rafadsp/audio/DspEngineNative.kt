@@ -1,6 +1,7 @@
 package com.rafaaudio.rafadsp.audio
 
 import android.util.Log
+import java.nio.ByteBuffer
 
 class DspEngineNative {
     companion object {
@@ -19,6 +20,8 @@ class DspEngineNative {
 
         fun isNativeSupported(): Boolean = isLibraryLoaded
     }
+
+    fun isReady(): Boolean = nativeHandle != 0L
 
     private var nativeHandle: Long = if (isLibraryLoaded) {
         try {
@@ -228,6 +231,19 @@ class DspEngineNative {
         }
     }
 
+    /**
+     * Real-time-safe processing path using pre-allocated direct FloatBuffers.
+     * No Java array pinning/copy is performed by JNI on the audio thread.
+     */
+    fun processBufferDirect(left: ByteBuffer, right: ByteBuffer, numFrames: Int) {
+        if (nativeHandle == 0L) return
+        try {
+            nativeProcessDirect(nativeHandle, left, right, numFrames)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error in processBufferDirect: ${t.message}")
+        }
+    }
+
     fun release() {
         if (nativeHandle != 0L) {
             try {
@@ -263,4 +279,5 @@ class DspEngineNative {
     private external fun nativeGetAvailablePresets(handle: Long): Array<String>?
     private external fun nativeLoadPreset(handle: Long, presetName: String)
     private external fun nativeProcessBuffer(handle: Long, left: FloatArray, right: FloatArray, numFrames: Int)
+    private external fun nativeProcessDirect(handle: Long, left: ByteBuffer, right: ByteBuffer, numFrames: Int)
 }

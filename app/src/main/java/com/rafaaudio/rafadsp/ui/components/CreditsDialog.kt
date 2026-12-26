@@ -46,7 +46,7 @@ fun CreditsDialog(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Filter biquad C++ native berkinerja tinggi, equalizer parametrik, pembatas puncak brickwall, dan alur DSP audio waktu nyata.",
+                        text = "Filter biquad C++ native berkinerja tinggi, equalizer parametrik, limiter brickwall, dan alur DSP audio waktu nyata.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -59,7 +59,7 @@ fun CreditsDialog(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "• Jetpack Compose & Material 3 (Apache 2.0)\n• Mesin Audio C++ Oboe / AAudio\n• Kurva Preset Suara Horeg Kustom",
+                        text = "• Jetpack Compose & Material 3 (Apache 2.0)\n• Mesin DSP C++ native (biquad & limiter 32-bit float)\n• Output AudioTrack low-latency + konversi format aman\n• Kurva Preset Suara Horeg Kustom",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
