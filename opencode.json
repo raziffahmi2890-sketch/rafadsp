@@ -11,7 +11,6 @@
     { "action": "glob", "resource": "*", "effect": "allow" },
     { "action": "grep", "resource": "*", "effect": "allow" },
     { "action": "shell", "resource": "*", "effect": "allow" },
-    { "action": "shell", "resource": "git push *", "effect": "deny" },
     { "action": "shell", "resource": "gh pr create *", "effect": "deny" },
     { "action": "shell", "resource": "gh issue comment *", "effect": "deny" },
     { "action": "shell", "resource": "gh pr comment *", "effect": "deny" },
