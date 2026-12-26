@@ -1,0 +1,23 @@
+# Changelog
+
+Semua perubahan penting pada proyek **RQpro / Rafa DSP** dicatat di file ini.
+
+## [v1.0-build.26] - 2026-12-26
+
+### Dokumentasi
+- Membuat ulang `README.md` secara otomatis berisi deskripsi proyek, fitur utama, arsitektur, izin Android, teknologi, panduan build, dan cara penggunaan.
+- Menambahkan `CHANGELOG.md` untuk mencatat riwayat pembaruan.
+- Menambahkan ringkasan pembaruan terbaru di `README.md`.
+
+### Fitur pada Basis Rilis Ini
+- Global DSP in-place pada AudioFlinger Session 0 menggunakan `DynamicsProcessing` dengan fallback `Equalizer` legacy, berjalan melalui foreground service `specialUse`.
+- Equalizer parametrik 5-band (Low Shelf 60 Hz, Low Mid 250 Hz, Mid 1 kHz, High Mid 4 kHz, High Shelf 12 kHz) dengan kontrol Frekuensi, Gain, Q, kurva respons interaktif, dan visualizer spektrum FFT real-time.
+- Preamp -12 dB sampai +12 dB.
+- Limiter brickwall dengan Threshold, Ceiling, Release, kurva transfer interaktif, dan meter estimasi Gain Reduction.
+- Preset suara Flat, Bass Boost, Electronic / Horeg, Rock / Pop, Vocal / Acoustic, dan Classical pada UI dan mesin DSP native C++.
+- Meter VU LED L/R, peak hold, LUFS, dan level output nyata dari `Visualizer(0)` mode `MEASUREMENT_MODE_PEAK_RMS` dengan fallback aman (`--`).
+- Toggle Bass Enhance (Resonansi Sub-Bass Horeg) dan Stereo Width (Virtualizer global opsional).
+- Daftar perangkat output audio nyata dari `AudioManager` dengan pemantauan `AudioDeviceCallback`.
+- Persistensi state DSP ke `SharedPreferences` (`rafadsp_dsp_state`) dan sinkronisasi ke mesin native JNI.
+- Dialog Kredit & Perizinan pada menu kanan atas.
+- Hardening kestabilan: sanitasi nilai DSP, guard `Throwable`, serialisasi panggilan JNI, dan penanganan lifecycle service.
