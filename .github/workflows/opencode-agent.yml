@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       model:
-        description: 'Pilih model AI gratis'
+        description: 'Pilih model AI'
         required: true
         default: 'opencode/deepseek-v4.1-flash-free'
         type: choice
@@ -19,7 +19,6 @@ on:
     types: [created]
 
 permissions:
-  id-token: write
   contents: write
   pull-requests: write
   issues: write
@@ -34,9 +33,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-          persist-credentials: false
 
       - name: Setup JDK 17 & Gradle Cache
         uses: actions/setup-java@v4
@@ -51,11 +47,25 @@ jobs:
       - name: Beri Izin Eksekusi Gradlew
         run: chmod +x ./gradlew
 
-      - name: Jalankan OpenCode Agent
-        uses: anomalyco/opencode/github@latest
+      - name: Install OpenCode CLI
+        run: npm install --global @opencode/cli
+
+      - name: Jalankan OpenCode Agent & Buat PR
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          model: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free' }}
-          use_github_token: true
-          prompt: ${{ github.event.inputs.prompt }}
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MODEL: ${{ github.event.inputs.model || 'opencode/deepseek-v4.1-flash-free' }}
+          PROMPT: ${{ github.event.inputs.prompt || github.event.comment.body }}
+        run: |
+          opencode run --standalone --model "$MODEL" "$PROMPT"
+
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "opencode-agent[bot]"
+            git config user.email "opencode-agent[bot]@https://github.com"
+            BRANCH="opencode/task-$(date +%s)"
+            git checkout -b "$BRANCH"
+            git add -A
+            git commit -m "feat: perubahan kode oleh OpenCode Agent"
+            git push -u origin "$BRANCH"
+            gh pr create --title "OpenCode Agent: perubahan otomatis" --body "Perubahan dibuat otomatis berdasarkan instruksi: $PROMPT"
+          fi
