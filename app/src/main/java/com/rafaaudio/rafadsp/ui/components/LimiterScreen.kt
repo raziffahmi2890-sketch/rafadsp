@@ -343,78 +343,43 @@ fun LimiterScreen(
             }
         }
 
-        // Limiter Dials (Ceiling, Threshold, Release) - Compact & Scaled
+        // Panel Kontrol Dinamika Profesional
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF14171F))
+            shape = RoundedCornerShape(8.dp), // Sudut lebih tegas
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF0F1219)) // Hitam lebih pekat
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
+            Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = "DINAMIKA & PARAMETER LIMITER",
+                    text = "LIMITER STAGE (BRICKWALL)",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF8A94A6),
+                    color = Color(0xFF00E5FF),
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp
+                    letterSpacing = 1.sp
                 )
-
-                // Ceiling
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(text = "Batas Output (Ceiling)", fontWeight = FontWeight.Bold, color = Color(0xFFFFFFFF), fontSize = 12.sp)
-                        Text(text = "%.1f dBFS".format(safeCeilingDb), color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                    Slider(
-                        value = safeCeilingDb,
-                        onValueChange = { audioEngine.setLimiterCeiling(it) },
-                        valueRange = -6.0f..0.0f,
-                        modifier = Modifier.height(20.dp),
-                        colors = SliderDefaults.colors(thumbColor = Color(0xFF00E5FF), activeTrackColor = Color(0xFF00E5FF))
+                
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    // Knobs Limiter
+                    val params = listOf(
+                        Triple("Ceiling", safeCeilingDb, -6f..0f),
+                        Triple("Threshold", safeThresholdDb, -24f..0f),
+                        Triple("Release", safeReleaseMs, 5f..500f)
                     )
-                }
-
-                // Threshold
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(text = "Ambang Batas (Threshold)", fontWeight = FontWeight.Bold, color = Color(0xFFFFFFFF), fontSize = 12.sp)
-                        Text(text = "%.1f dB".format(safeThresholdDb), color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    params.forEach { (label, value, range) ->
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            RotaryKnob(value = value, range = range, onValueChange = {
+                                when(label) {
+                                    "Ceiling" -> audioEngine.setLimiterCeiling(it)
+                                    "Threshold" -> audioEngine.setLimiterThreshold(it)
+                                    "Release" -> audioEngine.setLimiterRelease(it)
+                                }
+                            }, knobColor = Color(0xFF00E5FF))
+                            Text(label, color = Color(0xFF8A94A6), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+                        }
                     }
-                    Slider(
-                        value = safeThresholdDb,
-                        onValueChange = { audioEngine.setLimiterThreshold(it) },
-                        valueRange = -24.0f..0.0f,
-                        modifier = Modifier.height(20.dp),
-                        colors = SliderDefaults.colors(thumbColor = Color(0xFF00E5FF), activeTrackColor = Color(0xFF00E5FF))
-                    )
-                }
-
-                // Release
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(text = "Waktu Lepas (Release)", fontWeight = FontWeight.Bold, color = Color(0xFFFFFFFF), fontSize = 12.sp)
-                        Text(text = "%.0f ms".format(safeReleaseMs), color = Color(0xFF00E5FF), fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                    Slider(
-                        value = safeReleaseMs,
-                        onValueChange = { audioEngine.setLimiterRelease(it) },
-                        valueRange = 5.0f..500.0f,
-                        modifier = Modifier.height(20.dp),
-                        colors = SliderDefaults.colors(thumbColor = Color(0xFF00E5FF), activeTrackColor = Color(0xFF00E5FF))
-                    )
                 }
             }
         }

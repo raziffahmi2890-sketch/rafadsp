@@ -865,7 +865,7 @@ fun EqualizerScreen(
 
                 // Frekuensi & Gain dengan RotaryKnob
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -876,7 +876,7 @@ fun EqualizerScreen(
                             onValueChange = { audioEngine.setBandFreq(selectedBandIndex, it) },
                             knobColor = activeBand.color
                         )
-                        Text("Freq", color = Color(0xFF8A94A6), fontSize = 9.sp)
+                        Text("Freq", color = Color(0xFF8A94A6), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         RotaryKnob(
@@ -885,7 +885,7 @@ fun EqualizerScreen(
                             onValueChange = { audioEngine.setBandGain(selectedBandIndex, it - 15f) },
                             knobColor = activeBand.color
                         )
-                        Text("Gain", color = Color(0xFF8A94A6), fontSize = 9.sp)
+                        Text("Gain", color = Color(0xFF8A94A6), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         RotaryKnob(
@@ -894,7 +894,7 @@ fun EqualizerScreen(
                             onValueChange = { audioEngine.setBandQ(selectedBandIndex, it) },
                             knobColor = activeBand.color
                         )
-                        Text("Q", color = Color(0xFF8A94A6), fontSize = 9.sp)
+                        Text("Q", color = Color(0xFF8A94A6), fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 

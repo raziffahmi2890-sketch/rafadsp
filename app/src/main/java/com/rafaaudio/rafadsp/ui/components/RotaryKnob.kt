@@ -26,25 +26,28 @@ fun RotaryKnob(
 ) {
     var angle by remember { mutableStateOf(0f) }
 
+    // Ukuran knob proporsional dengan layar
+    val size = 56.dp
+    
     Canvas(
         modifier = modifier
-            .size(48.dp)
+            .size(size)
             .pointerInput(Unit) {
                 detectDragGestures { change, dragAmount ->
-                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val center = Offset(size.toPx() / 2f, size.toPx() / 2f)
                     val angleOffset = atan2(change.position.y - center.y, change.position.x - center.x)
                     val newAngle = Math.toDegrees(angleOffset.toDouble()).toFloat() + 90f
                     
-                    // Update logika nilai berdasarkan sudut
                     val fraction = (newAngle + 120f) / 300f
                     val newValue = range.start + (fraction * (range.endInclusive - range.start))
                     onValueChange(newValue.coerceIn(range.start, range.endInclusive))
                 }
             }
     ) {
-        val radius = size.minDimension / 2f
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val strokeWidth = 4.dp.toPx()
+        val radius = size.toPx() / 2f - 4.dp.toPx()
+        val center = Offset(size.toPx() / 2f, size.toPx() / 2f)
+        val strokeWidth = 5.dp.toPx()
+
 
         // Track latar belakang
         drawArc(
