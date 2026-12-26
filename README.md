@@ -195,6 +195,7 @@ Hasil build debug tersedia di `app/build/outputs/apk/debug/`. APK rilis yang sud
 ## Ringkasan Pembaruan Terbaru
 
 - **Basis Rilis:** `v1.0-build.26`
+- **Perbaikan terbaru:** Pemilih 5 band EQ (Low Shelf, Low Mid, Mid, High Mid, High Shelf) kini tersusun sejajar penuh dan muat di layar tanpa scroll horizontal; layanan Global DSP dipaksa tetap aktif di latar belakang (`stopWithTask="false"`, `onTaskRemoved` menegaskan ulang foreground notification, `START_STICKY`, notifikasi ongoing `FOREGROUND_SERVICE_IMMEDIATE`) meski aplikasi dihapus dari recents.
 - **Dokumentasi:** `README.md` dibuat ulang secara otomatis dengan dokumentasi lengkap fitur, arsitektur, izin, panduan build, dan cara penggunaan; `CHANGELOG.md` ditambahkan untuk mencatat riwayat perubahan.
 - **Fitur yang terdokumentasi pada rilis ini:** Global DSP in-place Session 0, Equalizer parametrik 5-band dengan kurva interaktif dan spektrum FFT real-time, Preamp, Limiter brickwall dengan kurva transfer dan estimasi Gain Reduction, preset Horeg/standar, meter VU LED L/R + LUFS nyata, Bass Enhance, Stereo Width opsional, daftar perangkat output nyata, serta dialog Kredit & Perizinan.
 <!-- OPENCODE-LATEST-UPDATE-END -->

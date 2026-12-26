@@ -597,26 +597,43 @@ fun EqualizerScreen(
             }
         }
 
-        // ===== PEMILIH BAND EQ =====
+        // ===== PEMILIH BAND EQ (5 band sejajar, muat penuh di layar) =====
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             bands.forEachIndexed { index, band ->
                 val isSelected = selectedBandIndex == index
-                FilterChip(
-                    selected = isSelected,
+                Surface(
                     onClick = { selectedBandIndex = index },
-                    label = { Text(band.name, fontSize = 10.sp) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Color(0xFF14171F),
-                        selectedContainerColor = band.color,
-                        selectedLabelColor = Color(0xFF0B0D10),
-                        labelColor = Color(0xFF8A94A6)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(42.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSelected) band.color else Color(0xFF14171F),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) band.color else Color(0xFF1E2330)
                     )
-                )
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = band.name.replace(" ", "\n"),
+                            fontSize = 9.sp,
+                            lineHeight = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) Color(0xFF0B0D10) else Color(0xFF8A94A6),
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
 
