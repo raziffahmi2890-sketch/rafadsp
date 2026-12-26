@@ -70,6 +70,9 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
         _preampDb.value = gainDb
         try {
             nativeEngine?.setPreamp(gainDb)
+            if (GlobalAudioEffectManager.isRunning.value) {
+                GlobalAudioEffectManager.updatePreamp(gainDb)
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "Error setting preamp: ${t.message}")
         }
@@ -78,6 +81,9 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
     fun setBand(index: Int, type: Int, freq: Float, q: Float, gainDb: Float, enabled: Boolean) {
         try {
             nativeEngine?.setBandParameters(index, type, freq, q, gainDb, enabled)
+            if (GlobalAudioEffectManager.isRunning.value && index in 0 until 5) {
+                GlobalAudioEffectManager.updateBandGain(index, gainDb)
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "Error setting band: ${t.message}")
         }
@@ -87,6 +93,9 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
         _limiterEnabled.value = enabled
         try {
             nativeEngine?.setLimiterEnabled(enabled)
+            if (GlobalAudioEffectManager.isRunning.value) {
+                GlobalAudioEffectManager.updateLimiter(enabled, _limiterThresholdDb.value, _limiterReleaseMs.value)
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "Error setting limiter enabled: ${t.message}")
         }
@@ -96,6 +105,9 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
         _limiterThresholdDb.value = thresholdDb
         try {
             nativeEngine?.setLimiterThreshold(thresholdDb)
+            if (GlobalAudioEffectManager.isRunning.value) {
+                GlobalAudioEffectManager.updateLimiter(_limiterEnabled.value, thresholdDb, _limiterReleaseMs.value)
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "Error setting limiter threshold: ${t.message}")
         }
@@ -105,6 +117,9 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
         _limiterReleaseMs.value = releaseMs
         try {
             nativeEngine?.setLimiterRelease(releaseMs)
+            if (GlobalAudioEffectManager.isRunning.value) {
+                GlobalAudioEffectManager.updateLimiter(_limiterEnabled.value, _limiterThresholdDb.value, releaseMs)
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "Error setting limiter release: ${t.message}")
         }
@@ -115,6 +130,15 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
         try {
             nativeEngine?.loadPreset(presetName)
             _gainReductionDb.value = nativeEngine?.getLimiterGainReductionDb() ?: 0f
+            if (GlobalAudioEffectManager.isRunning.value) {
+                // Sync preset or restart global effects with preset gains
+                GlobalAudioEffectManager.start(
+                    preampDb = _preampDb.value,
+                    limiterEnabled = _limiterEnabled.value,
+                    limiterThresholdDb = _limiterThresholdDb.value,
+                    limiterReleaseMs = _limiterReleaseMs.value
+                )
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "Error loading preset: ${t.message}")
         }
@@ -134,6 +158,14 @@ class AudioEngineManager(private val isInspectionMode: Boolean = false) {
             updateMeter()
         } catch (t: Throwable) {
             Log.w(TAG, "Error processing test buffer: ${t.message}")
+        }
+    }
+
+    fun processGlobalBuffer(left: FloatArray, right: FloatArray, numFrames: Int) {
+        try {
+            nativeEngine?.processBuffer(left, right, numFrames)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error processing global buffer: ${t.message}")
         }
     }
 
