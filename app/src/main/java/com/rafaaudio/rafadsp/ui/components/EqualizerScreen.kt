@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import com.rafaaudio.rafadsp.audio.AudioEngineManager
 import com.rafaaudio.rafadsp.audio.GlobalAudioEffectManager
 import com.rafaaudio.rafadsp.audio.GlobalAudioService
+import com.rafaaudio.rafadsp.ui.components.*
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -854,35 +855,40 @@ fun EqualizerScreen(
                     )
                 }
 
-                val rawFreq = freqs.getOrElse(selectedBandIndex) { activeBand.defaultFreq }
-                EqParamRow(
-                    label = "Frekuensi",
-                    valueText = "${rawFreq.safeRange(20f, 20000f, activeBand.defaultFreq).toInt()} Hz",
-                    value = rawFreq.safeRange(20f, 20000f, activeBand.defaultFreq),
-                    range = 20f..20000f,
-                    accent = activeBand.color,
-                    onValueChange = { audioEngine.setBandFreq(selectedBandIndex, it) }
-                )
-
-                val rawGain = gains.getOrElse(selectedBandIndex) { 0f }
-                EqParamRow(
-                    label = "Gain",
-                    valueText = "${"%.1f".format(rawGain.safeRange(-15f, 15f))} dB",
-                    value = rawGain.safeRange(-15f, 15f),
-                    range = -15f..15f,
-                    accent = activeBand.color,
-                    onValueChange = { audioEngine.setBandGain(selectedBandIndex, it) }
-                )
-
-                val rawQ = qFactors.getOrElse(selectedBandIndex) { activeBand.defaultQ }
-                EqParamRow(
-                    label = "Faktor Q",
-                    valueText = "%.2f".format(rawQ.safeRange(0.5f, 10.0f, activeBand.defaultQ)),
-                    value = rawQ.safeRange(0.5f, 10.0f, activeBand.defaultQ),
-                    range = 0.5f..10.0f,
-                    accent = activeBand.color,
-                    onValueChange = { audioEngine.setBandQ(selectedBandIndex, it) }
-                )
+                // Frekuensi & Gain dengan RotaryKnob
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        RotaryKnob(
+                            value = activeFreq,
+                            range = 20f..20000f,
+                            onValueChange = { audioEngine.setBandFreq(selectedBandIndex, it) },
+                            knobColor = activeBand.color
+                        )
+                        Text("Freq", color = Color(0xFF8A94A6), fontSize = 9.sp)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        RotaryKnob(
+                            value = activeGain + 15f,
+                            range = 0f..30f,
+                            onValueChange = { audioEngine.setBandGain(selectedBandIndex, it - 15f) },
+                            knobColor = activeBand.color
+                        )
+                        Text("Gain", color = Color(0xFF8A94A6), fontSize = 9.sp)
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        RotaryKnob(
+                            value = activeQ,
+                            range = 0.5f..10.0f,
+                            onValueChange = { audioEngine.setBandQ(selectedBandIndex, it) },
+                            knobColor = activeBand.color
+                        )
+                        Text("Q", color = Color(0xFF8A94A6), fontSize = 9.sp)
+                    }
+                }
 
                 Text(
                     text = "Q & bentuk filter disimpan untuk mesin native/UI; efek global Session 0 memakai EQ DynamicsProcessing.",
