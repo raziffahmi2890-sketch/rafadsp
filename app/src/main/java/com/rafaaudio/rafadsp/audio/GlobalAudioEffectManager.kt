@@ -665,18 +665,22 @@ object GlobalAudioEffectManager {
 
             var peak = 0f
             for (b in b0..b1) {
+                // Gunakan logaritma untuk memperhalus sensitivitas spektrum
                 val magnitude = (fft[b].toInt() and 0xFF) / 255f
                 if (magnitude > peak) peak = magnitude
             }
-            // Pemetaan akar agar bar frekuensi rendah/tengah tetap terbaca.
-            val target = sqrt(peak).coerceIn(0f, 1f)
+            
+            // Terapkan scaling logaritmik agar frekuensi tinggi tidak terlalu redup
+            val target = (sqrt(peak) * 1.5f).coerceIn(0f, 1f)
+            
+            // Decay lebih cepat agar responsif
             val previous = smoothed[i]
             val next = if (target > previous) {
-                previous + (target - previous) * 0.55f
+                target // Attack instan
             } else {
-                previous * 0.80f
+                previous * 0.70f // Decay halus
             }
-            smoothed[i] = if (next < 0.002f) 0f else next
+            smoothed[i] = if (next < 0.05f) 0f else next
             out[i] = smoothed[i]
         }
     }

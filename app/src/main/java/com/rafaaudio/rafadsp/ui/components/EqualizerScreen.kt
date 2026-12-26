@@ -645,11 +645,14 @@ fun EqualizerScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(80.dp),
+                    .height(80.dp)
+                    .padding(horizontal = 8.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF14171F))
             ) {
-                AudioSpectrumVisualizer()
+                Box(modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 8.dp)) {
+                    AudioSpectrumVisualizer()
+                }
             }
         }
 
