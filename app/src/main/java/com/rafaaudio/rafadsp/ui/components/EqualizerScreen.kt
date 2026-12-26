@@ -637,6 +637,19 @@ fun EqualizerScreen(
             }
         }
 
+        // ===== VISUALISATOR SPEKTRUM (Modern & Ringan) =====
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(80.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF14171F))
+            ) {
+                AudioSpectrumVisualizer()
+            }
+        }
+
         // ===== KURVA RESPONS EQ 5-BAND =====
         Card(
             modifier = Modifier
