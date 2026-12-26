@@ -1,3 +1,14 @@
+# ==============================================================================
+# OpenCode AI Assistant Workflow
+# Rilis Workflow : v2.3.0 (Update: 26 Desember 2026)
+# Fitur Terbaru  :
+#   - Auto-Merge Pull Request (Squash & Delete Branch) setelah build lulus
+#   - Setup Java JDK 17, Android SDK, dan Gradle Cache untuk uji kompilasi APK
+#   - Pembaruan otomatis file CHANGELOG.md dan README.md setiap ada perubahan kode
+#   - Pelacakan otomatis informasi rilis terbaru repositori (tag, tanggal, URL)
+#   - Laporan ringkasan fitur di Pull Request, komentar Issue/PR, & Step Summary
+# ==============================================================================
+
 name: OpenCode AI Assistant
 
 on:
@@ -16,6 +27,21 @@ on:
         required: false
         default: "opencode/deepseek-v4.1-flash-free"
         type: string
+      run_gradle_check:
+        description: "Uji kompilasi Gradle (assembleDebug) sebelum membuat PR"
+        required: false
+        default: true
+        type: boolean
+      auto_merge:
+        description: "Otomatis merge Pull Request jika verifikasi berhasil"
+        required: false
+        default: true
+        type: boolean
+      include_release_notes:
+        description: "Sertakan ringkasan catatan rilis & fitur di output"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -40,6 +66,18 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Setup Java JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
         with:
@@ -48,14 +86,49 @@ jobs:
       - name: Install OpenCode CLI v2
         run: npm install --global @opencode/cli@latest
 
-      - name: Verify OpenCode CLI
-        run: opencode --version
+      - name: Verify environment tools
+        run: |
+          opencode --version
+          java -version
+          if [[ -f "./gradlew" ]]; then
+            chmod +x ./gradlew
+            echo "Gradle wrapper siap digunakan."
+          fi
+
+      - name: Fetch latest release info
+        id: release_info
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          LATEST_TAG="$(gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || true)"
+          if [[ -z "$LATEST_TAG" ]]; then
+            LATEST_TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo 'Belum ada rilis')"
+            RELEASE_NAME="$LATEST_TAG"
+            RELEASE_DATE="-"
+            RELEASE_URL="-"
+          else
+            RELEASE_NAME="$(gh release view "$LATEST_TAG" --json name --jq '.name // .tagName' 2>/dev/null || echo "$LATEST_TAG")"
+            RELEASE_DATE="$(gh release view "$LATEST_TAG" --json publishedAt --jq '.publishedAt | split("T")[0]' 2>/dev/null || echo '-')"
+            RELEASE_URL="$(gh release view "$LATEST_TAG" --json url --jq '.url' 2>/dev/null || echo '-')"
+          fi
+
+          {
+            echo "latest_tag=${LATEST_TAG}"
+            echo "release_name=${RELEASE_NAME}"
+            echo "release_date=${RELEASE_DATE}"
+            echo "release_url=${RELEASE_URL}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Prepare task prompt and comment target
         id: task
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_PROMPT: ${{ inputs.prompt }}
+          RUN_GRADLE: ${{ inputs.run_gradle_check }}
+          INCLUDE_NOTES: ${{ inputs.include_release_notes }}
+          LATEST_TAG: ${{ steps.release_info.outputs.latest_tag }}
           COMMENT_BODY: ${{ github.event.comment.body }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
@@ -102,6 +175,20 @@ jobs:
             fi
           fi
 
+          EXTRA_RULES="--- Instruksi Wajib Proyek ---"$'\n'
+          EXTRA_RULES="${EXTRA_RULES}1. Basis rilis terbaru saat ini adalah: ${LATEST_TAG}."$'\n'
+          EXTRA_RULES="${EXTRA_RULES}2. Jika kamu mengubah kode proyek, perbarui juga file CHANGELOG.md (buat jika belum ada) dan bagian ringkasan pembaruan terbaru di README.md (jika README.md ada) dengan daftar fitur atau perbaikan yang dilakukan."$'\n'
+
+          if [[ "${RUN_GRADLE:-true}" == "true" ]]; then
+            EXTRA_RULES="${EXTRA_RULES}3. Jika tersedia ./gradlew di repositori, jalankan './gradlew assembleDebug --stacktrace' setelah mengubah kode dan pastikan kompilasi berhasil tanpa error sebelum selesai."$'\n'
+          fi
+
+          if [[ "${INCLUDE_NOTES:-true}" == "true" ]]; then
+            EXTRA_RULES="${EXTRA_RULES}4. Di bagian akhir jawabanmu, tulis ringkasan singkat poin-poin fitur yang ditambahkan atau diperbarui."
+          fi
+
+          TASK_PROMPT="${TASK_PROMPT}"$'\n\n'"${EXTRA_RULES}"
+
           {
             echo "TASK_PROMPT<<OPENCODE_TASK_EOF"
             echo "$TASK_PROMPT"
@@ -120,94 +207,47 @@ jobs:
           set -o pipefail
           opencode run --standalone --model "$MODEL" "$TASK_PROMPT" 2>&1 | tee "${RUNNER_TEMP}/opencode-output.txt"
 
-      - name: Create branch, commit, push, and open Pull Request
-        id: publish
+      - name: Sync CHANGELOG/README and verify Gradle build
+        id: verify_docs
         if: steps.opencode.outcome == 'success'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BASE_BRANCH: ${{ github.event.repository.default_branch }}
           RUN_NUMBER: ${{ github.run_number }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          LATEST_TAG: ${{ steps.release_info.outputs.latest_tag }}
+          RUN_GRADLE: ${{ inputs.run_gradle_check }}
         run: |
           set -euo pipefail
 
           if [[ -z "$(git status --porcelain)" ]]; then
-            echo "Tidak ada perubahan file dari OpenCode."
-            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Tidak ada perubahan file, melewati pembaruan dokumen dan build."
             exit 0
           fi
 
-          BRANCH="opencode/fix-${RUN_NUMBER}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B "$BRANCH"
-          git add -A
-          git commit -m "chore(opencode): apply AI assistant changes #${RUN_NUMBER}"
-          git push --force origin "HEAD:refs/heads/${BRANCH}"
+          CHANGED_LIST="$(git status --porcelain | awk '{print $2}' | grep -vE '^(CHANGELOG\.md|README\.md)$' || true)"
 
-          PR_BODY_FILE="${RUNNER_TEMP}/opencode-pr-body.md"
-          {
-            echo "Perubahan dibuat otomatis oleh OpenCode AI Assistant."
-            echo ""
-            echo "- Workflow run: ${RUN_URL}"
-            echo "- Branch: \`${BRANCH}\`"
-          } > "$PR_BODY_FILE"
+          if [[ -n "$CHANGED_LIST" ]]; then
+            export CHANGED_LIST
+            python3 - <<'PY'
+          import os
+          from datetime import datetime, timezone
 
-          PR_URL="$(gh pr create \
-            --base "$BASE_BRANCH" \
-            --head "$BRANCH" \
-            --title "OpenCode: perubahan otomatis #${RUN_NUMBER}" \
-            --body-file "$PR_BODY_FILE")"
+          run_number = os.environ.get("RUN_NUMBER", "0")
+          latest_tag = os.environ.get("LATEST_TAG", "Belum ada rilis")
+          changed_files = [f.strip() for f in os.environ.get("CHANGED_LIST", "").splitlines() if f.strip()]
+          today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+          files_md = "\n".join(f"  - `{f}`" for f in changed_files) if changed_files else "  - Pembaruan kode otomatis"
 
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
-          echo "pr_url=${PR_URL}" >> "$GITHUB_OUTPUT"
+          changelog_path = "CHANGELOG.md"
+          changelog_touched = os.path.exists(changelog_path) and (
+              os.popen("git status --porcelain CHANGELOG.md").read().strip() != ""
+          )
 
-      - name: Post result summary to issue or PR comment
-        if: always() && steps.task.outputs.COMMENT_TARGET != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          COMMENT_KIND: ${{ steps.task.outputs.COMMENT_KIND }}
-          COMMENT_TARGET: ${{ steps.task.outputs.COMMENT_TARGET }}
-          OPENCODE_OUTCOME: ${{ steps.opencode.outcome }}
-          CHANGED: ${{ steps.publish.outputs.changed }}
-          BRANCH: ${{ steps.publish.outputs.branch }}
-          PR_URL: ${{ steps.publish.outputs.pr_url }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          BODY_FILE="${RUNNER_TEMP}/opencode-comment.md"
-          OUTPUT_FILE="${RUNNER_TEMP}/opencode-output.txt"
-
-          {
-            echo "### OpenCode AI Assistant"
-            echo ""
-            echo "- Status OpenCode: \`${OPENCODE_OUTCOME}\`"
-            if [[ "${CHANGED:-false}" == "true" ]]; then
-              echo "- Branch: \`${BRANCH}\`"
-              echo "- Pull Request: ${PR_URL}"
-            elif [[ "$OPENCODE_OUTCOME" == "success" ]]; then
-              echo "- Perubahan: tidak ada file yang diubah."
-            else
-              echo "- Perubahan: tidak dipublikasikan."
-            fi
-            echo "- Log workflow: ${RUN_URL}"
-            echo ""
-            echo "<details><summary>Ringkasan output OpenCode</summary>"
-            echo ""
-            echo '````text'
-            if [[ -f "$OUTPUT_FILE" ]]; then
-              tail -c 25000 "$OUTPUT_FILE" || true
-            else
-              echo "(tidak ada output)"
-            fi
-            echo '````'
-            echo ""
-            echo "</details>"
-          } > "$BODY_FILE"
-
-          if [[ "$COMMENT_KIND" == "pr" ]]; then
-            gh pr comment "$COMMENT_TARGET" --body-file "$BODY_FILE"
-          else
-            gh issue comment "$COMMENT_TARGET" --body-file "$BODY_FILE"
-          fi
+          if not changelog_touched:
+              entry = (
+                  f"## [Unreleased - Run #{run_number}] - {today}\n"
+                  f"- **Basis Rilis:** `{latest_tag}`\n"
+                  f"- **File Diperbarui:**\n{files_md}\n\n"
+              )
+              if os.path.exists(changelog_path):
+                  with open(changelog_path, "r", encoding="utf-8") as f:
+                      old_content = f.read()
+                  if old_content.startswith("# "):
