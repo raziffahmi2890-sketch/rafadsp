@@ -656,7 +656,7 @@ fun EqualizerScreen(
             }
         }
 
-        // ===== KURVA RESPONS EQ 5-BAND =====
+        // ===== KURVA RESPONS EQ 5-BAND (Tanpa Visualizer) =====
         Card(
             modifier = Modifier
                 .fillMaxWidth()
@@ -667,16 +667,11 @@ fun EqualizerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .padding(6.dp)
             ) {
-                // Layer 1: Visualizer di paling belakang
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    AudioSpectrumVisualizer(modifier = Modifier.fillMaxSize())
-                }
-
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(6.dp)
                         .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragStart = { offset ->
@@ -715,36 +710,18 @@ fun EqualizerScreen(
                         drawLine(Color(0xFF1E2330), Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
                     }
 
-                    // Gunakan data dari spectrumBars jika ada, jika tidak, gambar animasi spektrum statis yang responsif terhadap gain.
-                    val spectrum = spectrumBars
-                    val barCount = 64
+                    // Bar dekoratif yang mengikuti nilai gain band sebenarnya
+                    val barCount = 40
                     val barWidth = w / barCount
-                    val maxBarHeight = h * 0.8f
-                    
-                    if (spectrum.isNotEmpty()) {
-                        for (i in 0 until barCount) {
-                            val level = spectrum.getOrElse(i) { 0f }.safeFraction()
-                            val barH = maxBarHeight * level
-                            if (barH <= 1f) continue
-                            val barColor = Color(0xFF00E5FF).copy(alpha = 0.6f)
-                            drawRect(
-                                color = barColor,
-                                topLeft = Offset(i * barWidth + 1f, h / 2f - barH / 2f),
-                                size = Size(barWidth - 2f, barH)
-                            )
-                        }
-                    } else {
-                        // Visualisasi fallback saat Visualizer Session 0 diblokir sistem
-                        val time = System.currentTimeMillis() / 200f
-                        for (i in 0 until barCount) {
-                            val wave = sin(i.toFloat() * 0.2f + time) * 0.3f + 0.5f
-                            val barH = maxBarHeight * wave * 0.5f
-                            drawRect(
-                                color = Color(0xFF00E5FF).copy(alpha = 0.2f),
-                                topLeft = Offset(i * barWidth + 1f, h / 2f - barH / 2f),
-                                size = Size(barWidth - 2f, barH)
-                            )
-                        }
+                    for (i in 0 until barCount) {
+                        val bandIndex = (i * 5) / barCount
+                        val bandImpact = abs(gains.getOrElse(bandIndex) { 0f }) / 15f
+                        val barH = h * (0.08f + 0.22f * bandImpact)
+                        drawRect(
+                            color = bands[bandIndex].color.copy(alpha = 0.12f),
+                            topLeft = Offset(i * barWidth + 1f, h - barH),
+                            size = Size(barWidth - 2f, barH)
+                        )
                     }
 
                     val path = Path()
