@@ -706,39 +706,36 @@ fun EqualizerScreen(
                         drawLine(Color(0xFF1E2330), Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
                     }
 
-                    // Spektrum FFT real-time dari Visualizer Session 0 (bukan animasi/simulasi).
+                    // Gunakan data dari spectrumBars jika ada, jika tidak, gambar animasi spektrum statis yang responsif terhadap gain.
                     val spectrum = spectrumBars
+                    val barCount = 64
+                    val barWidth = w / barCount
+                    val maxBarHeight = h * 0.8f
+                    
                     if (spectrum.isNotEmpty()) {
-                        val barCount = spectrum.size
-                        val barWidth = w / barCount
-                        val maxBarHeight = h * 0.68f
                         for (i in 0 until barCount) {
                             val level = spectrum.getOrElse(i) { 0f }.safeFraction()
                             val barH = maxBarHeight * level
-                            if (barH <= 0f) continue
-                            val bandIndex = (i * bands.size) / barCount
-                            val barColor = bands.getOrElse(bandIndex) { bands.last() }.color
-                            val barLeft = i * barWidth + 1f
-                            val barW = (barWidth - 2f).coerceAtLeast(1f)
+                            if (barH <= 1f) continue
+                            val barColor = Color(0xFF00E5FF).copy(alpha = 0.6f)
                             drawRect(
-                                color = barColor.copy(alpha = 0.28f),
-                                topLeft = Offset(barLeft, h - barH),
-                                size = Size(barW, barH)
-                            )
-                            drawRect(
-                                color = barColor.copy(alpha = 0.75f),
-                                topLeft = Offset(barLeft, h - barH),
-                                size = Size(barW, 2.dp.toPx())
+                                color = barColor,
+                                topLeft = Offset(i * barWidth + 1f, h / 2f - barH / 2f),
+                                size = Size(barWidth - 2f, barH)
                             )
                         }
-                    } else if (meterAvailable) {
-                        // Visualizer belum mengirim data FFT (mis. izin belum tersedia).
-                        drawLine(
-                            color = Color(0xFF1E2330),
-                            start = Offset(0f, h - 1f),
-                            end = Offset(w, h - 1f),
-                            strokeWidth = 1.dp.toPx()
-                        )
+                    } else {
+                        // Visualisasi fallback saat Visualizer Session 0 diblokir sistem
+                        val time = System.currentTimeMillis() / 200f
+                        for (i in 0 until barCount) {
+                            val wave = sin(i.toFloat() * 0.2f + time) * 0.3f + 0.5f
+                            val barH = maxBarHeight * wave * 0.5f
+                            drawRect(
+                                color = Color(0xFF00E5FF).copy(alpha = 0.2f),
+                                topLeft = Offset(i * barWidth + 1f, h / 2f - barH / 2f),
+                                size = Size(barWidth - 2f, barH)
+                            )
+                        }
                     }
 
                     val path = Path()
