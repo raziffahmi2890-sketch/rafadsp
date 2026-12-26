@@ -9,7 +9,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.asComposeShader
 import org.intellij.lang.annotations.Language
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
@@ -38,6 +37,7 @@ fun AudioSpectrumVisualizer(
         shader.setFloatUniform("resolution", size.width, size.height)
         shader.setFloatUniform("time", System.currentTimeMillis() / 1000f)
         
-        drawRect(shader = ShaderBrush(shader.asComposeShader()))
+        // Menggunakan ShaderBrush secara langsung untuk kompatibilitas lebih baik
+        drawRect(brush = ShaderBrush(shader))
     }
 }
