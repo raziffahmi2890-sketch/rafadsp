@@ -1,0 +1,213 @@
+name: OpenCode AI Assistant
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "Instruksi tugas untuk OpenCode"
+        required: true
+        type: string
+      model:
+        description: "Model OpenCode (format provider/model)"
+        required: false
+        default: "opencode/deepseek-v4.1-flash-free"
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: opencode-${{ github.event.issue.number || github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  opencode:
+    name: OpenCode Assistant
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.comment.body, '/opencode') ||
+      contains(github.event.comment.body, '/oc')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install OpenCode CLI v2
+        run: npm install --global @opencode/cli@latest
+
+      - name: Verify OpenCode CLI
+        run: opencode --version
+
+      - name: Prepare task prompt and comment target
+        id: task
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PROMPT: ${{ inputs.prompt }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_TITLE: ${{ github.event.issue.title }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          ISSUE_IS_PR: ${{ github.event.issue.pull_request != null }}
+          REVIEW_PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVIEW_PR_TITLE: ${{ github.event.pull_request.title }}
+          REVIEW_PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            TASK_PROMPT="$INPUT_PROMPT"
+            COMMENT_TARGET=""
+            COMMENT_KIND=""
+          else
+            TASK_PROMPT="$COMMENT_BODY"
+
+            if [[ "$EVENT_NAME" == "pull_request_review_comment" ]]; then
+              COMMENT_TARGET="$REVIEW_PR_NUMBER"
+              COMMENT_KIND="pr"
+              CONTEXT="Pull request #${REVIEW_PR_NUMBER}: ${REVIEW_PR_TITLE}"
+              if [[ -n "${REVIEW_PR_BODY:-}" ]]; then
+                CONTEXT="${CONTEXT}"$'\n\n'"${REVIEW_PR_BODY}"
+              fi
+            elif [[ "$ISSUE_IS_PR" == "true" ]]; then
+              COMMENT_TARGET="$ISSUE_NUMBER"
+              COMMENT_KIND="pr"
+              CONTEXT="Pull request #${ISSUE_NUMBER}: ${ISSUE_TITLE}"
+              if [[ -n "${ISSUE_BODY:-}" ]]; then
+                CONTEXT="${CONTEXT}"$'\n\n'"${ISSUE_BODY}"
+              fi
+            else
+              COMMENT_TARGET="$ISSUE_NUMBER"
+              COMMENT_KIND="issue"
+              CONTEXT="Issue #${ISSUE_NUMBER}: ${ISSUE_TITLE}"
+              if [[ -n "${ISSUE_BODY:-}" ]]; then
+                CONTEXT="${CONTEXT}"$'\n\n'"${ISSUE_BODY}"
+              fi
+            fi
+
+            if [[ -n "${CONTEXT:-}" ]]; then
+              TASK_PROMPT="${TASK_PROMPT}"$'\n\n'"--- Konteks ---"$'\n'"${CONTEXT}"
+            fi
+          fi
+
+          {
+            echo "TASK_PROMPT<<OPENCODE_TASK_EOF"
+            echo "$TASK_PROMPT"
+            echo "OPENCODE_TASK_EOF"
+            echo "COMMENT_TARGET=$COMMENT_TARGET"
+            echo "COMMENT_KIND=$COMMENT_KIND"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run OpenCode
+        id: opencode
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          TASK_PROMPT: ${{ steps.task.outputs.TASK_PROMPT }}
+          MODEL: ${{ inputs.model || 'opencode/deepseek-v4.1-flash-free' }}
+        run: |
+          set -o pipefail
+          opencode run --standalone --model "$MODEL" "$TASK_PROMPT" 2>&1 | tee "${RUNNER_TEMP}/opencode-output.txt"
+
+      - name: Create branch, commit, push, and open Pull Request
+        id: publish
+        if: steps.opencode.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BASE_BRANCH: ${{ github.event.repository.default_branch }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$(git status --porcelain)" ]]; then
+            echo "Tidak ada perubahan file dari OpenCode."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          BRANCH="opencode/fix-${RUN_NUMBER}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add -A
+          git commit -m "chore(opencode): apply AI assistant changes #${RUN_NUMBER}"
+          git push --force origin "HEAD:refs/heads/${BRANCH}"
+
+          PR_BODY_FILE="${RUNNER_TEMP}/opencode-pr-body.md"
+          {
+            echo "Perubahan dibuat otomatis oleh OpenCode AI Assistant."
+            echo ""
+            echo "- Workflow run: ${RUN_URL}"
+            echo "- Branch: \`${BRANCH}\`"
+          } > "$PR_BODY_FILE"
+
+          PR_URL="$(gh pr create \
+            --base "$BASE_BRANCH" \
+            --head "$BRANCH" \
+            --title "OpenCode: perubahan otomatis #${RUN_NUMBER}" \
+            --body-file "$PR_BODY_FILE")"
+
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "branch=${BRANCH}" >> "$GITHUB_OUTPUT"
+          echo "pr_url=${PR_URL}" >> "$GITHUB_OUTPUT"
+
+      - name: Post result summary to issue or PR comment
+        if: always() && steps.task.outputs.COMMENT_TARGET != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMENT_KIND: ${{ steps.task.outputs.COMMENT_KIND }}
+          COMMENT_TARGET: ${{ steps.task.outputs.COMMENT_TARGET }}
+          OPENCODE_OUTCOME: ${{ steps.opencode.outcome }}
+          CHANGED: ${{ steps.publish.outputs.changed }}
+          BRANCH: ${{ steps.publish.outputs.branch }}
+          PR_URL: ${{ steps.publish.outputs.pr_url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          BODY_FILE="${RUNNER_TEMP}/opencode-comment.md"
+          OUTPUT_FILE="${RUNNER_TEMP}/opencode-output.txt"
+
+          {
+            echo "### OpenCode AI Assistant"
+            echo ""
+            echo "- Status OpenCode: \`${OPENCODE_OUTCOME}\`"
+            if [[ "${CHANGED:-false}" == "true" ]]; then
+              echo "- Branch: \`${BRANCH}\`"
+              echo "- Pull Request: ${PR_URL}"
+            elif [[ "$OPENCODE_OUTCOME" == "success" ]]; then
+              echo "- Perubahan: tidak ada file yang diubah."
+            else
+              echo "- Perubahan: tidak dipublikasikan."
+            fi
+            echo "- Log workflow: ${RUN_URL}"
+            echo ""
+            echo "<details><summary>Ringkasan output OpenCode</summary>"
+            echo ""
+            echo '````text'
+            if [[ -f "$OUTPUT_FILE" ]]; then
+              tail -c 25000 "$OUTPUT_FILE" || true
+            else
+              echo "(tidak ada output)"
+            fi
+            echo '````'
+            echo ""
+            echo "</details>"
+          } > "$BODY_FILE"
+
+          if [[ "$COMMENT_KIND" == "pr" ]]; then
+            gh pr comment "$COMMENT_TARGET" --body-file "$BODY_FILE"
+          else
+            gh issue comment "$COMMENT_TARGET" --body-file "$BODY_FILE"
+          fi
