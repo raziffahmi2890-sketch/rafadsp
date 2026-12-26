@@ -52,7 +52,6 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             RafadspTheme(darkTheme = true) {
-                var showWelcome by remember { mutableStateOf(true) }
                 var selectedTab by remember { mutableStateOf(0) }
                 var showCreditsDialog by remember { mutableStateOf(false) }
                 var showMenu by remember { mutableStateOf(false) }
@@ -62,171 +61,161 @@ class MainActivity : ComponentActivity() {
                     ActivityResultContracts.RequestMultiplePermissions()
                 ) { }
 
-                LaunchedEffect(showWelcome) {
-                    if (!showWelcome) {
-                        val needed = buildList {
-                            if (ContextCompat.checkSelfPermission(
-                                    permissionContext,
-                                    Manifest.permission.RECORD_AUDIO
-                                ) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                add(Manifest.permission.RECORD_AUDIO)
-                            }
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                ContextCompat.checkSelfPermission(
-                                    permissionContext,
-                                    Manifest.permission.POST_NOTIFICATIONS
-                                ) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                add(Manifest.permission.POST_NOTIFICATIONS)
-                            }
+                LaunchedEffect(Unit) {
+                    val needed = buildList {
+                        if (ContextCompat.checkSelfPermission(
+                                permissionContext,
+                                Manifest.permission.RECORD_AUDIO
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            add(Manifest.permission.RECORD_AUDIO)
                         }
-                        if (needed.isNotEmpty()) {
-                            permissionLauncher.launch(needed.toTypedArray())
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(
+                                permissionContext,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            add(Manifest.permission.POST_NOTIFICATIONS)
                         }
+                    }
+                    if (needed.isNotEmpty()) {
+                        permissionLauncher.launch(needed.toTypedArray())
                     }
                 }
 
-                if (showWelcome) {
-                    WelcomeScreen(
-                        onGetStartedClick = {
-                            showWelcome = false
-                        }
-                    )
-                } else {
-                    Scaffold(
-                        modifier = Modifier.fillMaxSize(),
-                        containerColor = Color(0xFF0B0D10),
-                        topBar = {
-                            @OptIn(ExperimentalMaterial3Api::class)
-                            TopAppBar(
-                                title = {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.GraphicEq,
-                                            contentDescription = null,
-                                            tint = Color(0xFF00E5FF)
-                                        )
-                                        Text(
-                                            text = "RQpro",
-                                            fontWeight = FontWeight.Bold,
-                                            color = Color(0xFFFFFFFF)
-                                        )
-                                    }
-                                },
-                                actions = {
-                                    IconButton(onClick = { showMenu = !showMenu }) {
-                                        Icon(
-                                            Icons.Default.MoreVert,
-                                            contentDescription = "Menu Kredit & Perizinan",
-                                            tint = Color(0xFF8A94A6)
-                                        )
-                                    }
-                                    DropdownMenu(
-                                        expanded = showMenu,
-                                        onDismissRequest = { showMenu = false }
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("Kredit & Perizinan") },
-                                            onClick = {
-                                                showMenu = false
-                                                showCreditsDialog = true
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    Icons.Default.Info,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        )
-                                    }
-                                },
-                                colors = TopAppBarDefaults.topAppBarColors(
-                                    containerColor = Color(0xFF14171F),
-                                    titleContentColor = Color(0xFFFFFFFF)
+                Scaffold(
+                    modifier = Modifier.fillMaxSize(),
+                    containerColor = Color(0xFF0B0D10),
+                    topBar = {
+                        @OptIn(ExperimentalMaterial3Api::class)
+                        TopAppBar(
+                            title = {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.GraphicEq,
+                                        contentDescription = null,
+                                        tint = Color(0xFF00E5FF)
+                                    )
+                                    Text(
+                                        text = "RQpro",
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFFFFFFF)
+                                    )
+                                }
+                            },
+                            actions = {
+                                IconButton(onClick = { showMenu = !showMenu }) {
+                                    Icon(
+                                        Icons.Default.MoreVert,
+                                        contentDescription = "Menu Kredit & Perizinan",
+                                        tint = Color(0xFF8A94A6)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showMenu,
+                                    onDismissRequest = { showMenu = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Kredit & Perizinan") },
+                                        onClick = {
+                                            showMenu = false
+                                            showCreditsDialog = true
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Default.Info,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    )
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color(0xFF14171F),
+                                titleContentColor = Color(0xFFFFFFFF)
+                            )
+                        )
+                    },
+                    bottomBar = {
+                        NavigationBar(
+                            containerColor = Color(0xFF14171F),
+                            tonalElevation = 8.dp
+                        ) {
+                            NavigationBarItem(
+                                selected = selectedTab == 0,
+                                onClick = { selectedTab = 0 },
+                                icon = { Icon(Icons.Rounded.Equalizer, contentDescription = "Equalizer") },
+                                label = { Text("EQ") },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = Color(0xFF00E5FF),
+                                    selectedTextColor = Color(0xFF00E5FF),
+                                    unselectedIconColor = Color(0xFF8A94A6),
+                                    unselectedTextColor = Color(0xFF8A94A6),
+                                    indicatorColor = Color(0xFF1E2330)
                                 )
                             )
-                        },
-                        bottomBar = {
-                            NavigationBar(
-                                containerColor = Color(0xFF14171F),
-                                tonalElevation = 8.dp
-                            ) {
-                                NavigationBarItem(
-                                    selected = selectedTab == 0,
-                                    onClick = { selectedTab = 0 },
-                                    icon = { Icon(Icons.Rounded.Equalizer, contentDescription = "Equalizer") },
-                                    label = { Text("EQ") },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = Color(0xFF00E5FF),
-                                        selectedTextColor = Color(0xFF00E5FF),
-                                        unselectedIconColor = Color(0xFF8A94A6),
-                                        unselectedTextColor = Color(0xFF8A94A6),
-                                        indicatorColor = Color(0xFF1E2330)
-                                    )
+                            NavigationBarItem(
+                                selected = selectedTab == 1,
+                                onClick = { selectedTab = 1 },
+                                icon = { Icon(Icons.Rounded.Tune, contentDescription = "Dinamika") },
+                                label = { Text("Dinamika") },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = Color(0xFF00E5FF),
+                                    selectedTextColor = Color(0xFF00E5FF),
+                                    unselectedIconColor = Color(0xFF8A94A6),
+                                    unselectedTextColor = Color(0xFF8A94A6),
+                                    indicatorColor = Color(0xFF1E2330)
                                 )
-                                NavigationBarItem(
-                                    selected = selectedTab == 1,
-                                    onClick = { selectedTab = 1 },
-                                    icon = { Icon(Icons.Rounded.Tune, contentDescription = "Dinamika") },
-                                    label = { Text("Dinamika") },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = Color(0xFF00E5FF),
-                                        selectedTextColor = Color(0xFF00E5FF),
-                                        unselectedIconColor = Color(0xFF8A94A6),
-                                        unselectedTextColor = Color(0xFF8A94A6),
-                                        indicatorColor = Color(0xFF1E2330)
-                                    )
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 2,
+                                onClick = { selectedTab = 2 },
+                                icon = { Icon(Icons.Rounded.Layers, contentDescription = "Perutean") },
+                                label = { Text("Perutean") },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = Color(0xFF00E5FF),
+                                    selectedTextColor = Color(0xFF00E5FF),
+                                    unselectedIconColor = Color(0xFF8A94A6),
+                                    unselectedTextColor = Color(0xFF8A94A6),
+                                    indicatorColor = Color(0xFF1E2330)
                                 )
-                                NavigationBarItem(
-                                    selected = selectedTab == 2,
-                                    onClick = { selectedTab = 2 },
-                                    icon = { Icon(Icons.Rounded.Layers, contentDescription = "Perutean") },
-                                    label = { Text("Perutean") },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = Color(0xFF00E5FF),
-                                        selectedTextColor = Color(0xFF00E5FF),
-                                        unselectedIconColor = Color(0xFF8A94A6),
-                                        unselectedTextColor = Color(0xFF8A94A6),
-                                        indicatorColor = Color(0xFF1E2330)
-                                    )
+                            )
+                            NavigationBarItem(
+                                selected = selectedTab == 3,
+                                onClick = { selectedTab = 3 },
+                                icon = { Icon(Icons.Rounded.Vibration, contentDescription = "Preset") },
+                                label = { Text("Preset") },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = Color(0xFF00E5FF),
+                                    selectedTextColor = Color(0xFF00E5FF),
+                                    unselectedIconColor = Color(0xFF8A94A6),
+                                    unselectedTextColor = Color(0xFF8A94A6),
+                                    indicatorColor = Color(0xFF1E2330)
                                 )
-                                NavigationBarItem(
-                                    selected = selectedTab == 3,
-                                    onClick = { selectedTab = 3 },
-                                    icon = { Icon(Icons.Rounded.Vibration, contentDescription = "Preset") },
-                                    label = { Text("Preset") },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = Color(0xFF00E5FF),
-                                        selectedTextColor = Color(0xFF00E5FF),
-                                        unselectedIconColor = Color(0xFF8A94A6),
-                                        unselectedTextColor = Color(0xFF8A94A6),
-                                        indicatorColor = Color(0xFF1E2330)
-                                    )
-                                )
-                            }
+                            )
                         }
-                    ) { innerPadding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(innerPadding)
-                        ) {
-                            when (selectedTab) {
-                                0 -> EqualizerScreen(audioEngine = audioEngineManager)
-                                1 -> LimiterScreen(audioEngine = audioEngineManager)
-                                2 -> RoutingScreen(audioEngine = audioEngineManager)
-                                3 -> PresetsScreen(audioEngine = audioEngineManager)
-                            }
+                    }
+                ) { innerPadding ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding)
+                    ) {
+                        when (selectedTab) {
+                            0 -> EqualizerScreen(audioEngine = audioEngineManager)
+                            1 -> LimiterScreen(audioEngine = audioEngineManager)
+                            2 -> RoutingScreen(audioEngine = audioEngineManager)
+                            3 -> PresetsScreen(audioEngine = audioEngineManager)
                         }
+                    }
 
-                        if (showCreditsDialog) {
-                            CreditsDialog(onDismiss = { showCreditsDialog = false })
-                        }
+                    if (showCreditsDialog) {
+                        CreditsDialog(onDismiss = { showCreditsDialog = false })
                     }
                 }
             }

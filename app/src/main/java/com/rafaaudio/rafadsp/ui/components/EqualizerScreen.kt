@@ -1,6 +1,5 @@
 package com.rafaaudio.rafadsp.ui.components
 
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -21,17 +20,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rafaaudio.rafadsp.audio.AudioEngineManager
-import kotlinx.coroutines.delay
 import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
 
 data class ParametricBandState(
     val id: Int,
@@ -41,285 +35,6 @@ data class ParametricBandState(
     val defaultGain: Float,
     val defaultQ: Float
 )
-
-@Composable
-fun StereoAnalogVUMeter(
-    leftLevelDb: Float,
-    rightLevelDb: Float,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF14171F))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFFFB300))
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Brush.radialGradient(listOf(Color.White, Color(0xFFFFB300))))
-                        )
-                    }
-                    Text(
-                        text = "ANALOG STEREO VU METER",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFD4AF37),
-                        fontSize = 11.sp
-                    )
-                }
-                Text(
-                    text = "CLASS-A TUBE MONITOR",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF8A94A6),
-                    fontSize = 9.sp
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    AnalogVUMeter(channelName = "L", levelDb = leftLevelDb)
-                }
-                Box(modifier = Modifier.weight(1f)) {
-                    AnalogVUMeter(channelName = "R", levelDb = rightLevelDb)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-fun AnalogVUMeter(
-    channelName: String,
-    levelDb: Float,
-    modifier: Modifier = Modifier
-) {
-    // Smooth spring animation for needle
-    val animatedLevel by animateFloatAsState(
-        targetValue = levelDb,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
-        label = "vuNeedleAnim"
-    )
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(115.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(0xFF2A2315),
-                        Color(0xFF1D180F),
-                        Color(0xFF120E08)
-                    )
-                )
-            )
-            .padding(4.dp)
-    ) {
-        // Inner golden dial background with vintage lamp glow
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(6.dp))
-                .background(
-                    Brush.radialGradient(
-                        listOf(
-                            Color(0xFFFFF1C1).copy(alpha = 0.85f),
-                            Color(0xFFE5C158).copy(alpha = 0.90f),
-                            Color(0xFFB8860B).copy(alpha = 0.95f)
-                        )
-                    )
-                )
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val width = size.width
-                val height = size.height
-
-                // Pivot point for needle at bottom center
-                val pivotX = width / 2f
-                val pivotY = height * 1.55f
-                val radius = height * 1.25f
-
-                // Draw Scale Arcs & Tick Marks (-20 to +3 dB)
-                val minDb = -20f
-                val maxDb = 3f
-
-                val ticks = listOf(-20f, -10f, -7f, -5f, -3f, -1f, 0f, 1f, 3f)
-
-                ticks.forEach { db ->
-                    val fraction = ((db - minDb) / (maxDb - minDb)).coerceIn(0f, 1f)
-                    val angleDeg = -42f + fraction * 84f
-                    val angleRad = Math.toRadians(angleDeg.toDouble())
-
-                    // Tick line coordinates
-                    val innerR = radius - 18f
-                    val outerR = radius - 10f
-
-                    val startX = pivotX + (innerR * sin(angleRad)).toFloat()
-                    val startY = pivotY - (innerR * cos(angleRad)).toFloat()
-                    val endX = pivotX + (outerR * sin(angleRad)).toFloat()
-                    val endY = pivotY - (outerR * cos(angleRad)).toFloat()
-
-                    val isRedZone = db >= 0f
-                    val tickColor = if (isRedZone) Color(0xFFD32F2F) else Color(0xFF1A1A1A)
-                    val strokeW = if (db == 0f || db == -20f || db == -10f) 2.dp.toPx() else 1.dp.toPx()
-
-                    drawLine(
-                        color = tickColor,
-                        start = Offset(startX, startY),
-                        end = Offset(endX, endY),
-                        strokeWidth = strokeW
-                    )
-                }
-
-                // Red Danger Zone Arc band between 0dB and +3dB
-                val zeroFraction = ((0f - minDb) / (maxDb - minDb))
-                val maxFraction = 1f
-                val startArcAngle = -42f + zeroFraction * 84f
-                val sweepArcAngle = (maxFraction - zeroFraction) * 84f
-
-                drawArc(
-                    color = Color(0xFFD32F2F).copy(alpha = 0.65f),
-                    startAngle = -90f + startArcAngle,
-                    sweepAngle = sweepArcAngle,
-                    useCenter = false,
-                    topLeft = Offset(pivotX - radius + 22f, pivotY - radius + 22f),
-                    size = Size((radius - 22f) * 2f, (radius - 22f) * 2f),
-                    style = Stroke(width = 4.dp.toPx())
-                )
-
-                // Draw Needle
-                val needleFraction = ((animatedLevel - minDb) / (maxDb - minDb)).coerceIn(0f, 1f)
-                val needleAngle = -42f + needleFraction * 84f
-
-                rotate(degrees = needleAngle, pivot = Offset(pivotX, pivotY)) {
-                    // Needle stem
-                    drawLine(
-                        color = Color(0xFF111111),
-                        start = Offset(pivotX, pivotY),
-                        end = Offset(pivotX, pivotY - radius + 12f),
-                        strokeWidth = 1.5.dp.toPx()
-                    )
-                    // Needle tip accent
-                    drawLine(
-                        color = Color(0xFFD32F2F),
-                        start = Offset(pivotX, pivotY - radius + 30f),
-                        end = Offset(pivotX, pivotY - radius + 12f),
-                        strokeWidth = 2.dp.toPx()
-                    )
-                }
-
-                // Pivot cap pin
-                drawCircle(
-                    color = Color(0xFF2C2C2C),
-                    radius = 7.dp.toPx(),
-                    center = Offset(pivotX, pivotY)
-                )
-                drawCircle(
-                    color = Color(0xFFE5C158),
-                    radius = 4.dp.toPx(),
-                    center = Offset(pivotX, pivotY)
-                )
-            }
-
-            // Labels overlay
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                // Channel Tag
-                Text(
-                    text = channelName,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1A1A1A),
-                    fontSize = 11.sp,
-                    modifier = Modifier.align(Alignment.TopStart)
-                )
-
-                // VU Meter Branding Text
-                Column(
-                    modifier = Modifier.align(Alignment.TopCenter),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "VU",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1A1A1A),
-                        fontSize = 12.sp,
-                        letterSpacing = 2.sp
-                    )
-                    Text(
-                        text = "STEREO",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF555555),
-                        fontSize = 7.sp,
-                        letterSpacing = 1.sp
-                    )
-                }
-
-                // dB Markings Text
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(text = "-20", color = Color(0xFF1A1A1A), fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                    Text(text = "-10", color = Color(0xFF1A1A1A), fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                    Text(text = "-5", color = Color(0xFF1A1A1A), fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                    Text(text = "0", color = Color(0xFF1A1A1A), fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                    Text(text = "+3", color = Color(0xFFD32F2F), fontSize = 8.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // Glass Reflection Effect (Diagonal gradient overlay)
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = 0.35f),
-                                Color.White.copy(alpha = 0.10f),
-                                Color.Transparent,
-                                Color.White.copy(alpha = 0.05f)
-                            ),
-                            start = Offset(0f, 0f),
-                            end = Offset(400f, 400f)
-                        )
-                    )
-            )
-        }
-    }
-}
 
 @Composable
 fun EqualizerScreen(
@@ -436,12 +151,6 @@ fun EqualizerScreen(
                 }
             }
         }
-
-        // Stereo Analog VU Meter placed right above the 5-band Parametric EQ curve
-        StereoAnalogVUMeter(
-            leftLevelDb = leftVuLevel,
-            rightLevelDb = rightVuLevel
-        )
 
         // 5-Band Parametric EQ Interactive Response Canvas
         Card(
@@ -681,16 +390,6 @@ fun EqualizerScreen(
                     )
                 )
             }
-        }
-    }
-}
-
-@androidx.compose.ui.tooling.preview.Preview(name = "Stereo Analog VU Meter", showBackground = true, backgroundColor = 0xFF0B0D10)
-@Composable
-fun StereoAnalogVUMeterPreview() {
-    com.rafaaudio.rafadsp.ui.theme.RafadspTheme(darkTheme = true) {
-        Box(modifier = Modifier.padding(16.dp)) {
-            StereoAnalogVUMeter(leftLevelDb = -3.5f, rightLevelDb = 1.2f)
         }
     }
 }
