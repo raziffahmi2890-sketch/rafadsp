@@ -23,11 +23,10 @@ fun AudioSpectrumVisualizer(
 
         half4 main(float2 fragCoord) {
             float2 uv = fragCoord / resolution.xy;
-            float3 col = float3(0.0);
-            float wave = sin(uv.x * 10.0 + time) * 0.1;
-            float line = smoothstep(0.02, 0.0, abs(uv.y - 0.5 - wave));
-            col = float3(0.0, 0.9, 1.0) * line;
-            return half4(col, 1.0);
+            // Membuat spektrum lebih stabil dan tidak "tumpah"
+            float wave = sin(uv.x * 20.0 + time * 5.0) * 0.05;
+            float line = smoothstep(0.01, 0.0, abs(uv.y - 0.5 - wave));
+            return half4(0.0, 0.9, 1.0, 1.0) * line;
         }
     """.trimIndent()
 
@@ -36,8 +35,6 @@ fun AudioSpectrumVisualizer(
     Canvas(modifier = modifier.fillMaxSize()) {
         shader.setFloatUniform("resolution", size.width, size.height)
         shader.setFloatUniform("time", System.currentTimeMillis() / 1000f)
-        
-        // Menggunakan ShaderBrush secara langsung untuk kompatibilitas lebih baik
         drawRect(brush = ShaderBrush(shader))
     }
 }
