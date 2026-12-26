@@ -175,6 +175,7 @@ fun EqualizerScreen(
     val rightVuLevel by audioEngine.rightLevelDb.collectAsState()
     val lufsLevel by audioEngine.lufsLevel.collectAsState()
     val meterAvailable by audioEngine.meterAvailable.collectAsState()
+    val spectrumBars by audioEngine.spectrumBars.collectAsState()
 
     val bassEnhance by audioEngine.bassEnhanceEnabled.collectAsState()
     val surroundSound by audioEngine.stereoWidthEnabled.collectAsState()
@@ -490,17 +491,38 @@ fun EqualizerScreen(
                         drawLine(Color(0xFF1E2330), Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
                     }
 
-                    // Bar dekoratif yang mengikuti nilai gain band sebenarnya (bukan animasi acak).
-                    val barCount = 40
-                    val barWidth = w / barCount
-                    for (i in 0 until barCount) {
-                        val bandIndex = (i * 5) / barCount
-                        val bandImpact = abs(gains.getOrElse(bandIndex) { 0f }) / 15f
-                        val barH = h * (0.08f + 0.22f * bandImpact)
-                        drawRect(
-                            color = bands[bandIndex].color.copy(alpha = 0.12f),
-                            topLeft = Offset(i * barWidth + 1f, h - barH),
-                            size = Size(barWidth - 2f, barH)
+                    // Spektrum FFT real-time dari Visualizer Session 0 (bukan animasi/simulasi).
+                    val spectrum = spectrumBars
+                    if (spectrum.isNotEmpty()) {
+                        val barCount = spectrum.size
+                        val barWidth = w / barCount
+                        val maxBarHeight = h * 0.68f
+                        for (i in 0 until barCount) {
+                            val level = spectrum.getOrElse(i) { 0f }.safeFraction()
+                            val barH = maxBarHeight * level
+                            if (barH <= 0f) continue
+                            val bandIndex = (i * bands.size) / barCount
+                            val barColor = bands.getOrElse(bandIndex) { bands.last() }.color
+                            val barLeft = i * barWidth + 1f
+                            val barW = (barWidth - 2f).coerceAtLeast(1f)
+                            drawRect(
+                                color = barColor.copy(alpha = 0.28f),
+                                topLeft = Offset(barLeft, h - barH),
+                                size = Size(barW, barH)
+                            )
+                            drawRect(
+                                color = barColor.copy(alpha = 0.75f),
+                                topLeft = Offset(barLeft, h - barH),
+                                size = Size(barW, 2.dp.toPx())
+                            )
+                        }
+                    } else if (isGlobalRunning) {
+                        // Visualizer belum mengirim data FFT (mis. izin belum tersedia).
+                        drawLine(
+                            color = Color(0xFF1E2330),
+                            start = Offset(0f, h - 1f),
+                            end = Offset(w, h - 1f),
+                            strokeWidth = 1.dp.toPx()
                         )
                     }
 
@@ -545,6 +567,32 @@ fun EqualizerScreen(
                         drawCircle(bands[i].color, radius = 6.dp.toPx(), center = Offset(x, y))
                         drawCircle(Color.White, radius = 2.5.dp.toPx(), center = Offset(x, y))
                     }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (meterAvailable && isGlobalRunning) Color(0xFF00E676)
+                                else Color(0xFF8A94A6)
+                            )
+                    )
+                    Text(
+                        text = if (meterAvailable) "SPEKTRUM FFT REAL-TIME"
+                        else "SPEKTRUM FFT — MENUNGGU AUDIO",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (meterAvailable) Color(0xFF00E5FF) else Color(0xFF8A94A6),
+                        fontSize = 9.sp
+                    )
                 }
             }
         }
