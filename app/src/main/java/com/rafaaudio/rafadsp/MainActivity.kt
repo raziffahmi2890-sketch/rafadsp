@@ -328,13 +328,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        try {
-            if (!audioEngineManager.isProcessing.value) {
-                audioEngineManager.release()
-            }
-        } catch (t: Throwable) {
-            Log.w("MainActivity", "Error releasing audioEngineManager: ${t.message}")
-        }
+        // Do not release AudioEngineManager here: it is an application-scoped
+        // singleton shared with AudioCaptureService. Releasing it from the
+        // Activity would tear down DSP while the service is active and force a
+        // duplicate DSP initialization on restart.
     }
 }
 

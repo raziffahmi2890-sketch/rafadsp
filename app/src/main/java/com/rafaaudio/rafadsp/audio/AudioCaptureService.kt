@@ -70,6 +70,13 @@ class AudioCaptureService : Service() {
             }
 
             ACTION_START -> {
+                val engine = AudioEngineManager.getInstance(applicationContext)
+                if (engine.isProcessing.value) {
+                    // Duplicate start command: DSP is already initialized and the
+                    // pipeline is running. Do not initialize/start it a second time.
+                    return START_NOT_STICKY
+                }
+
                 val notification = buildNotification()
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(
@@ -84,7 +91,7 @@ class AudioCaptureService : Service() {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 val projectionData = getProjectionData(intent)
                 if (resultCode != Activity.RESULT_OK || projectionData == null) {
-                    AudioEngineManager.getInstance(applicationContext).setStatusMessage(
+                    engine.setStatusMessage(
                         "Izin tangkap audio tidak tersedia"
                     )
                     stopForegroundCompat()
@@ -92,8 +99,7 @@ class AudioCaptureService : Service() {
                     return START_NOT_STICKY
                 }
 
-                val started = AudioEngineManager.getInstance(applicationContext)
-                    .startPlaybackCapture(resultCode, projectionData)
+                val started = engine.startPlaybackCapture(resultCode, projectionData)
                 if (!started) {
                     stopForegroundCompat()
                     stopSelf()

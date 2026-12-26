@@ -89,6 +89,8 @@ class AudioEngineManager private constructor(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val resourceLock = Any()
     private val processingRunning = AtomicBoolean(false)
+    private val startInProgress = AtomicBoolean(false)
+    private val nativeDspInitialized = AtomicBoolean(false)
 
     @Volatile
     private var mediaProjection: MediaProjection? = null
@@ -161,6 +163,17 @@ class AudioEngineManager private constructor(
     }
 
     init {
+        if (!isInspectionMode) {
+            initializeNativeDspOnce()
+            // Centralized, process-wide singleton initialization. Both MainActivity
+            // and AudioCaptureService share this manager, so global effects are
+            // initialized exactly once instead of from every component.
+            DynamicsProcessingManager.getInstance().initialize()
+        }
+    }
+
+    private fun initializeNativeDspOnce() {
+        if (!nativeDspInitialized.compareAndSet(false, true)) return
         try {
             nativeEngine?.setSampleRate(48000f)
             nativeEngine?.setNumBands(5)
@@ -178,6 +191,36 @@ class AudioEngineManager private constructor(
         } catch (t: Throwable) {
             Log.w(TAG, "Error initializing native engine parameters: ${t.message}")
         }
+    }
+
+    /**
+     * Enables or disables the global session-0 DSP chain.
+     *
+     * In global DSP mode the system mix is already processed by the platform
+     * effect on audio session 0. Any local playback pipeline (capture -> playback
+     * output) is stopped and refused, so system audio is never played twice.
+     */
+    fun setGlobalDspEnabled(enabled: Boolean): Boolean {
+        val manager = DynamicsProcessingManager.getInstance()
+        if (enabled) {
+            stopPlaybackCaptureInternal(notify = false)
+            val active = manager.setGlobalDspEnabled(true)
+            if (active) {
+                _isProcessing.value = false
+                resetMeters()
+                _processingStatus.value =
+                    "DSP Global (sesi 0) aktif — output lokal dinonaktifkan agar audio tidak ganda"
+            } else {
+                _processingStatus.value = "Gagal mengaktifkan DSP Global (sesi 0)"
+            }
+            return active
+        }
+
+        val disabled = manager.setGlobalDspEnabled(false)
+        if (disabled) {
+            _processingStatus.value = STATUS_IDLE
+        }
+        return disabled
     }
 
     fun setStatusMessage(message: String) {
@@ -333,6 +376,27 @@ class AudioEngineManager private constructor(
      * Must be called after [AudioCaptureService] has entered the foreground.
      */
     fun startPlaybackCapture(resultCode: Int, data: Intent): Boolean {
+        // Global DSP mode already processes the system mix on session 0. Starting
+        // a local output stream there would play system audio a second time.
+        if (DynamicsProcessingManager.getInstance().isGlobalDspActive) {
+            _processingStatus.value =
+                "DSP Global (sesi 0) aktif — output lokal tidak dijalankan untuk mencegah audio ganda"
+            return false
+        }
+
+        if (!startInProgress.compareAndSet(false, true)) {
+            _processingStatus.value = "Pemrosesan audio sudah berjalan"
+            return false
+        }
+
+        return try {
+            startPlaybackCaptureInternal(resultCode, data)
+        } finally {
+            startInProgress.set(false)
+        }
+    }
+
+    private fun startPlaybackCaptureInternal(resultCode: Int, data: Intent): Boolean {
         val context = appContext
         if (context == null || isInspectionMode) return false
 
@@ -423,6 +487,18 @@ class AudioEngineManager private constructor(
             val trackResult = createOutputTrack(context, audioManager, sampleRate)
             val track = trackResult.first
             val useFloatOutput = trackResult.second
+
+            // Re-check immediately before starting the output stream. If global
+            // (session 0) DSP became active while the pipeline was being prepared,
+            // release the output track and never call play().
+            if (DynamicsProcessingManager.getInstance().isGlobalDspActive) {
+                track.release()
+                record.release()
+                releaseResources()
+                _processingStatus.value =
+                    "DSP Global (sesi 0) aktif — output lokal dibatalkan untuk mencegah audio ganda"
+                return false
+            }
 
             audioRecord = record
             audioTrack = track
@@ -771,6 +847,11 @@ class AudioEngineManager private constructor(
             nativeEngine?.release()
         } catch (t: Throwable) {
             Log.w(TAG, "Error releasing native engine: ${t.message}")
+        }
+        try {
+            DynamicsProcessingManager.getInstance().release()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error releasing global DSP effects: ${t.message}")
         }
         if (instance === this) {
             instance = null
