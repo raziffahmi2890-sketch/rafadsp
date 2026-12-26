@@ -20,13 +20,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.rafaaudio.rafadsp.audio.AudioEngineManager
-import kotlinx.coroutines.delay
-import kotlin.math.abs
 
 @Composable
 fun LimiterScreen(
@@ -37,23 +34,11 @@ fun LimiterScreen(
     val thresholdDb by audioEngine.limiterThresholdDb.collectAsState()
     val releaseMs by audioEngine.limiterReleaseMs.collectAsState()
     val gainReductionDb by audioEngine.gainReductionDb.collectAsState()
-    val isInspection = LocalInspectionMode.current
+    val ceilingDb by audioEngine.limiterCeilingDb.collectAsState()
 
-    var ceilingDb by remember { mutableStateOf(-0.1f) }
-    var simGainReduction by remember { mutableStateOf(0f) }
-    
     // Interactive draggable marker point input level in dB (-48f to 0f)
     var markerInputDb by remember { mutableStateOf(-12f) }
     var isDraggingMarker by remember { mutableStateOf(false) }
-
-    if (!isInspection) {
-        LaunchedEffect(Unit) {
-            while (true) {
-                delay(60)
-                simGainReduction = if (limiterEnabled) (-6f * Math.random().toFloat()).coerceIn(-12f, 0f) else 0f
-            }
-        }
-    }
 
     val verticalScrollState = rememberScrollState()
 
@@ -309,7 +294,7 @@ fun LimiterScreen(
                 ) {
                     Text(text = "REDUKSI PENGUATAN (GR)", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A94A6), fontSize = 11.sp)
                     Text(
-                        text = "%.2f dB".format(if (isInspection) gainReductionDb else simGainReduction),
+                        text = "%.2f dB".format(gainReductionDb),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFFF5722),
@@ -325,7 +310,7 @@ fun LimiterScreen(
                         .background(Color(0xFF1E2330)),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    val currentGr = if (isInspection) gainReductionDb else simGainReduction
+                    val currentGr = gainReductionDb
                     val fraction = (kotlin.math.abs(currentGr) / 12f).coerceIn(0f, 1f)
                     Box(
                         modifier = Modifier
@@ -372,7 +357,7 @@ fun LimiterScreen(
                     }
                     Slider(
                         value = ceilingDb,
-                        onValueChange = { ceilingDb = it },
+                        onValueChange = { audioEngine.setLimiterCeiling(it) },
                         valueRange = -6.0f..0.0f,
                         modifier = Modifier.height(20.dp),
                         colors = SliderDefaults.colors(thumbColor = Color(0xFF00E5FF), activeTrackColor = Color(0xFF00E5FF))

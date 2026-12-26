@@ -7,6 +7,7 @@ plugins {
 
 android {
 	namespace = "com.rafaaudio.rafadsp"
+	ndkVersion = "27.3.13750724"
 	compileSdk {
 		version = release(37)
 	}
@@ -29,7 +30,7 @@ android {
 	externalNativeBuild {
 		cmake {
 			path = file("src/main/cpp/CMakeLists.txt")
-			version = "3.22.1"
+			version = "3.31.5"
 		}
 	}
 	

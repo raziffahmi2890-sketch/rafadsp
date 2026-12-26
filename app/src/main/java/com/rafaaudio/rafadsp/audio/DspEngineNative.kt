@@ -151,6 +151,15 @@ class DspEngineNative {
         }
     }
 
+    fun setLimiterCeiling(ceilingDb: Float) {
+        if (nativeHandle == 0L) return
+        try {
+            nativeSetLimiterCeiling(nativeHandle, ceilingDb)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error in setLimiterCeiling: ${t.message}")
+        }
+    }
+
     fun getLimiterGainReductionDb(): Float {
         if (nativeHandle == 0L) return 0.0f
         return try {
@@ -158,6 +167,36 @@ class DspEngineNative {
         } catch (t: Throwable) {
             Log.e(TAG, "Error in getLimiterGainReductionDb: ${t.message}")
             0.0f
+        }
+    }
+
+    fun getOutputLevelLeftDb(): Float {
+        if (nativeHandle == 0L) return -120.0f
+        return try {
+            nativeGetOutputLevelLeftDb(nativeHandle)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error in getOutputLevelLeftDb: ${t.message}")
+            -120.0f
+        }
+    }
+
+    fun getOutputLevelRightDb(): Float {
+        if (nativeHandle == 0L) return -120.0f
+        return try {
+            nativeGetOutputLevelRightDb(nativeHandle)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error in getOutputLevelRightDb: ${t.message}")
+            -120.0f
+        }
+    }
+
+    fun getOutputLevelLufsDb(): Float {
+        if (nativeHandle == 0L) return -120.0f
+        return try {
+            nativeGetOutputLevelLufsDb(nativeHandle)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error in getOutputLevelLufsDb: ${t.message}")
+            -120.0f
         }
     }
 
@@ -216,7 +255,11 @@ class DspEngineNative {
     private external fun nativeSetLimiterEnabled(handle: Long, enabled: Boolean)
     private external fun nativeSetLimiterThreshold(handle: Long, thresholdDb: Float)
     private external fun nativeSetLimiterRelease(handle: Long, releaseMs: Float)
+    private external fun nativeSetLimiterCeiling(handle: Long, ceilingDb: Float)
     private external fun nativeGetLimiterGainReductionDb(handle: Long): Float
+    private external fun nativeGetOutputLevelLeftDb(handle: Long): Float
+    private external fun nativeGetOutputLevelRightDb(handle: Long): Float
+    private external fun nativeGetOutputLevelLufsDb(handle: Long): Float
     private external fun nativeGetAvailablePresets(handle: Long): Array<String>?
     private external fun nativeLoadPreset(handle: Long, presetName: String)
     private external fun nativeProcessBuffer(handle: Long, left: FloatArray, right: FloatArray, numFrames: Int)
